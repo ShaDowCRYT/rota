@@ -1,9 +1,11 @@
-import { randomUUID } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import dotenv from "dotenv";
 import { Pool } from "pg";
+
+import { logDatabaseError } from "./safeDatabaseError.js";
 
 const currentDir = path.dirname(fileURLToPath(import.meta.url));
 dotenv.config({ path: path.resolve(currentDir, "../../.env"), quiet: true });
@@ -13,6 +15,7 @@ const GROUP_SIZE = 5;
 const UUID_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const BASE_TIME_MS = Date.parse("2026-11-24T00:00:00.000Z");
+const runTag = randomBytes(6).toString("hex");
 
 interface ParsedArgs {
   cleanup: boolean;
@@ -199,7 +202,7 @@ async function main(): Promise<void> {
     for (let index = 1; index <= seedCount; index += 1) {
       const { teamId: seededTeamId, actorId } = await createSeedTeam(
         pool,
-        `seed-${index}`,
+        `seed-${runTag}-${index}`,
       );
       teamIds.push(seededTeamId);
       actorIdByTeam.set(seededTeamId, actorId);
@@ -225,7 +228,7 @@ async function main(): Promise<void> {
   }
 }
 
-main().catch(() => {
-  process.stderr.write("Activity seed failed.\n");
+main().catch((error: unknown) => {
+  logDatabaseError("database_error", error);
   process.exitCode = 1;
 });

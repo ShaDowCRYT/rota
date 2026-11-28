@@ -25,17 +25,12 @@ import {
 } from "../src/db/schema/shard.js";
 import { idempotencyKeys, users, userTeams } from "../src/db/schema/global.js";
 import type { PaymentProvider, VerifiedTransaction } from "../src/providers/payments/types.js";
+import { asRecord, logDatabaseError } from "./safeDatabaseError.js";
 
 const currentDir = path.dirname(fileURLToPath(import.meta.url));
 dotenv.config({ path: path.resolve(currentDir, "../../.env"), quiet: true });
 
 type Mode = "quick" | "full";
-
-interface SafeDatabaseError {
-  code: string | null;
-  constraint: string | null;
-  table: string | null;
-}
 
 function readMode(): Mode {
   const args = process.argv.slice(2);
@@ -46,30 +41,6 @@ function readMode(): Mode {
 
 function log(name: string, value: unknown): void {
   process.stdout.write(`${name}: ${typeof value === "string" ? value : JSON.stringify(value)}\n`);
-}
-
-function asRecord(value: unknown): Record<string, unknown> | undefined {
-  return typeof value === "object" && value !== null
-    ? (value as Record<string, unknown>)
-    : undefined;
-}
-
-function safeDatabaseError(error: unknown): SafeDatabaseError {
-  const outer = asRecord(error);
-  const wrapped = outer !== undefined && "cause" in outer ? outer.cause : error;
-  const source = asRecord(wrapped) ?? outer ?? {};
-  return {
-    code: typeof source.code === "string" ? source.code : null,
-    constraint: typeof source.constraint === "string" ? source.constraint : null,
-    table: typeof source.table === "string" ? source.table : null,
-  };
-}
-
-function logDatabaseError(label: string, error: unknown): void {
-  const safe = safeDatabaseError(error);
-  log(`${label}_code`, safe.code);
-  log(`${label}_constraint`, safe.constraint);
-  log(`${label}_table`, safe.table);
 }
 
 const mode = readMode();
@@ -147,6 +118,12 @@ async function main(): Promise<void> {
       const verified = verifiedById.get(providerTxId);
       if (verified === undefined) throw new Error("provider unknown transaction");
       return verified;
+    },
+    async verifyByReference(txRef) {
+      for (const verified of verifiedById.values()) {
+        if (verified.txRef === txRef) return verified;
+      }
+      throw new Error("provider unknown transaction");
     },
   };
 
@@ -280,9 +257,9 @@ async function main(): Promise<void> {
   const worker = createBillingWebhookWorker({
     provider,
     repository: repo,
+    paymentRepository: paymentRepo,
     transactions: runShardTransaction,
     activity,
-    currency: "USD",
     now: () => now,
   });
 

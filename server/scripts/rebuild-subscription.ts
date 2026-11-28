@@ -7,6 +7,7 @@ import { drizzle } from "drizzle-orm/node-postgres";
 import { Pool } from "pg";
 
 import { ledgerEntries, subscriptions } from "../src/db/schema/shard.js";
+import { logDatabaseError } from "./safeDatabaseError.js";
 
 const currentDir = path.dirname(fileURLToPath(import.meta.url));
 dotenv.config({ path: path.resolve(currentDir, "../../.env"), quiet: true });
@@ -81,7 +82,7 @@ async function main(): Promise<void> {
   }
 }
 
-main().catch((error) => {
-  console.error(error);
-  process.exit(1);
+main().catch((error: unknown) => {
+  logDatabaseError("database_error", error);
+  process.exitCode = 1;
 });
