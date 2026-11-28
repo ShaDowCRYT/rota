@@ -8,3 +8,4 @@ build/
 .expo/
 .DS_Store
 docs/slice-2-code-review.md
+app/google-services.json
