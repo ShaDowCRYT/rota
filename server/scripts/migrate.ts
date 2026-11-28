@@ -6,6 +6,8 @@ import { drizzle } from "drizzle-orm/node-postgres";
 import { migrate } from "drizzle-orm/node-postgres/migrator";
 import { Pool } from "pg";
 
+import { logDatabaseError } from "./safeDatabaseError.js";
+
 const currentDir = path.dirname(fileURLToPath(import.meta.url));
 
 dotenv.config({
@@ -42,7 +44,7 @@ async function main(): Promise<void> {
   }
 }
 
-main().catch(() => {
-  process.stderr.write("Database migration failed.\n");
+main().catch((error: unknown) => {
+  logDatabaseError("database_error", error);
   process.exitCode = 1;
 });

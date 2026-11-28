@@ -18,6 +18,7 @@ import { runBillingMaintenance } from "../src/modules/billing/maintenance.js";
 import { ledgerEntries, payments, subscriptions } from "../src/db/schema/shard.js";
 import { userTeams, users } from "../src/db/schema/global.js";
 import type { PaymentProvider, VerifiedTransaction } from "../src/providers/payments/types.js";
+import { logDatabaseError } from "./safeDatabaseError.js";
 
 const currentDir = path.dirname(fileURLToPath(import.meta.url));
 dotenv.config({ path: path.resolve(currentDir, "../../.env"), quiet: true });
@@ -48,6 +49,7 @@ const dayThree = new Date("2026-03-04T00:00:00.000Z");
 const dayFive = new Date("2026-03-06T00:00:00.000Z");
 const reconcileAt = new Date("2026-03-06T00:10:00.000Z");
 const stalePaymentAt = new Date("2026-03-06T00:00:00.000Z");
+let currentStep = "startup";
 
 const databaseUrl = process.env.DATABASE_URL?.trim();
 const redisUrl = process.env.REDIS_URL?.trim();
@@ -70,6 +72,7 @@ const redis = new Redis(redisUrl, {
 redis.on("error", () => {});
 
 async function main(): Promise<void> {
+  currentStep = "redis_connect";
   await redis.connect();
   const redisOk = await redis.ping();
   log("redis_ok", redisOk === "PONG");
@@ -128,6 +131,7 @@ async function main(): Promise<void> {
   const ledgerTypes: string[] = [];
 
   for (let index = 0; index < teamCount; index += 1) {
+    currentStep = "proof_setup_and_maintenance";
     const label = `${runTag}-${index}`;
     const teamId = proofId(`team:${label}`);
     const ownerId = proofId(`user:${label}`);
@@ -205,15 +209,24 @@ async function main(): Promise<void> {
   log("ledger_types", ledgerTypes);
 
   const shard = getShardFor(proofId(`team:${runTag}-0`));
+  currentStep = "cleanup_activity_events";
   await shard.execute(sql`delete from activity_events where team_id in (select id from teams where name like 'proof-lifecycle-%')`);
+  currentStep = "cleanup_payments";
   await shard.execute(sql`delete from payments where team_id in (select id from teams where name like 'proof-lifecycle-%')`);
+  currentStep = "cleanup_webhook_events";
   await shard.execute(sql`delete from webhook_events where team_id in (select id from teams where name like 'proof-lifecycle-%')`);
+  currentStep = "cleanup_user_teams";
   await db.execute(sql`delete from user_teams where team_id in (select id from teams where name like 'proof-lifecycle-%')`);
+  currentStep = "cleanup_memberships";
   await shard.execute(sql`delete from memberships where team_id in (select id from teams where name like 'proof-lifecycle-%')`);
-  await db.execute(sql`delete from users where email like '%.${runTag}.%@proof.invalid'`);
+  currentStep = "cleanup_users";
+  await db.execute(sql`delete from users where email ~ '^[0-9a-f]{12}\\.[0-9]+@proof\\.invalid$'`);
+  currentStep = "cleanup_subscriptions";
   await shard.execute(sql`delete from subscriptions where team_id in (select id from teams where name like 'proof-lifecycle-%')`);
+  currentStep = "cleanup_teams";
   await shard.execute(sql`delete from teams where name like 'proof-lifecycle-%' and not exists (select 1 from ledger_entries l where l.team_id = teams.id)`);
 
+  currentStep = "cleanup_check";
   const remaining = await shard.execute(sql`
     select (select count(*) from ledger_entries l join teams t on t.id = l.team_id where t.name like 'proof-lifecycle-%')::text as ledger_rows_left
   `);
@@ -223,7 +236,8 @@ async function main(): Promise<void> {
 
 main()
   .catch((error: unknown) => {
-    log("error", error instanceof Error ? error.message : "unknown");
+    log("database_error_step", currentStep);
+    logDatabaseError("database_error", error);
     process.exitCode = 1;
   })
   .finally(async () => {
