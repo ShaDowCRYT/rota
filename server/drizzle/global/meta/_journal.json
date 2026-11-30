@@ -43,6 +43,13 @@
       "when": 1795728565435,
       "tag": "0005_billing_idempotency_keys",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1796034539438,
+      "tag": "0006_push_settings",
+      "breakpoints": true
     }
   ]
 }
