@@ -3,7 +3,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import dotenv from "dotenv";
-import { eq, sql } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
 import { Pool } from "pg";
 import { Redis } from "ioredis";
 
@@ -48,7 +48,7 @@ const dueAt = new Date("2026-03-01T00:00:00.000Z");
 const dayThree = new Date("2026-03-04T00:00:00.000Z");
 const dayFive = new Date("2026-03-06T00:00:00.000Z");
 const reconcileAt = new Date("2026-03-06T00:10:00.000Z");
-const stalePaymentAt = new Date("2026-03-06T00:00:00.000Z");
+const stalePaymentAt = new Date(reconcileAt.getTime() - 16 * 60 * 1000);
 let currentStep = "startup";
 
 const databaseUrl = process.env.DATABASE_URL?.trim();
@@ -127,6 +127,8 @@ async function main(): Promise<void> {
   const reminderResults: number[] = [];
   const restrictionResults: number[] = [];
   const reconciliationResults: number[] = [];
+  const mismatchAppliedResults: number[] = [];
+  const reconcileLedgerResults: number[] = [];
   const statuses: string[] = [];
   const ledgerTypes: string[] = [];
 
@@ -183,8 +185,82 @@ async function main(): Promise<void> {
       .set({ updatedAt: stalePaymentAt })
       .where(eq(payments.id, renewal.id));
 
-    const reconciled = await runBillingMaintenance(maintenance(reconcileAt));
-    reconciliationResults.push(reconciled.paymentsReconciled);
+    const mismatchCases = [
+      {
+        name: "amount",
+        verifiedTxRef: `rota.${teamId}.wrong-amount-${label}`,
+        verifiedAmountCents: 1999,
+        verifiedCurrency: "USD",
+      },
+      {
+        name: "currency",
+        verifiedTxRef: `rota.${teamId}.wrong-currency-${label}`,
+        verifiedAmountCents: 2000,
+        verifiedCurrency: "EUR",
+      },
+      {
+        name: "reference",
+        verifiedTxRef: `rota.${teamId}.wrong-reference-${label}`,
+        verifiedAmountCents: 2000,
+        verifiedCurrency: "USD",
+      },
+    ];
+    const mismatchTxRefs: string[] = [];
+
+    for (const mismatch of mismatchCases) {
+      const paymentId = proofId(`mismatch-${mismatch.name}:${label}`);
+      const txRef = `rota.${teamId}.${paymentId}`;
+      mismatchTxRefs.push(txRef);
+      await shard.insert(payments).values({
+        id: paymentId,
+        teamId,
+        txRef,
+        kind: "renewal",
+        amountCents: 2000,
+        currency: "USD",
+        planId: "starter",
+        seats: 5,
+        quote: {
+          planId: "starter",
+          periodStart: new Date(dueAt.getTime() - 30 * 24 * 60 * 60 * 1000).toISOString(),
+          periodEnd: dueAt.toISOString(),
+        },
+        status: "pending",
+        providerTxId: null,
+        checkoutUrl: null,
+        createdBy: ownerId,
+        createdAt: stalePaymentAt,
+        updatedAt: stalePaymentAt,
+      });
+      verifiedByTxRef.set(txRef, {
+        providerTxId: proofId(`provider-mismatch-${mismatch.name}:${label}`),
+        txRef: mismatch.verifiedTxRef,
+        status: "successful",
+        amountCents: mismatch.verifiedAmountCents,
+        currency: mismatch.verifiedCurrency,
+      });
+    }
+
+    const reconcileRuns = await Promise.all(
+      Array.from({ length: 10 }, () => runBillingMaintenance(maintenance(reconcileAt))),
+    );
+    reconciliationResults.push(
+      reconcileRuns.reduce((sum, run) => sum + run.paymentsReconciled, 0),
+    );
+
+    const mismatchRows = await shard
+      .select()
+      .from(payments)
+      .where(inArray(payments.txRef, mismatchTxRefs));
+    mismatchAppliedResults.push(
+      mismatchRows.filter((row) => row.status === "succeeded").length,
+    );
+
+    const renewalLedgerRows = await shard
+      .select()
+      .from(ledgerEntries)
+      .where(and(eq(ledgerEntries.teamId, teamId), eq(ledgerEntries.ref, renewal.txRef)));
+    reconcileLedgerResults.push(renewalLedgerRows.length);
 
     const subscriptionRows = await shard
       .select()
@@ -205,6 +281,9 @@ async function main(): Promise<void> {
   log("day3_notices_sent", reminderResults.reduce((sum, value) => sum + value, 0));
   log("restrictions_applied", restrictionResults.reduce((sum, value) => sum + value, 0));
   log("payments_reconciled", reconciliationResults.reduce((sum, value) => sum + value, 0));
+  log("reconciled", reconciliationResults.reduce((sum, value) => sum + value, 0));
+  log("reconcile_mismatch_applied", mismatchAppliedResults.reduce((sum, value) => sum + value, 0));
+  log("reconcile_ledger_rows", reconcileLedgerResults.reduce((sum, value) => sum + value, 0));
   log("final_statuses", statuses);
   log("ledger_types", ledgerTypes);
 
