@@ -112,6 +112,7 @@ async function main(): Promise<void> {
     provider,
     email: { async send() {} },
     activity,
+    notifications: { async enqueueNotification() {} },
     currency: "USD",
     ensureRenewalCheckout: async () => ({
       checkoutUrl: `https://checkout.test/${runTag}`,
@@ -244,9 +245,14 @@ async function main(): Promise<void> {
     const reconcileRuns = await Promise.all(
       Array.from({ length: 10 }, () => runBillingMaintenance(maintenance(reconcileAt))),
     );
-    reconciliationResults.push(
-      reconcileRuns.reduce((sum, run) => sum + run.paymentsReconciled, 0),
+    const reconciledCount = reconcileRuns.reduce(
+      (sum, run) => sum + run.paymentsReconciled,
+      0,
     );
+    if (reconciledCount !== 1) {
+      throw new Error(`expected reconciled 1, got ${reconciledCount}`);
+    }
+    reconciliationResults.push(reconciledCount);
 
     const mismatchRows = await shard
       .select()
