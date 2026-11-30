@@ -1,6 +1,7 @@
 import { authedFetch as defaultAuthedFetch } from '../../api/authedFetch';
 import type { FetchLike } from '../../api/types';
 
+import { cleanupPushDevice, registerPushDevice } from '../push';
 import * as defaultAuthApi from './authApi';
 import { ApiFailure, mapError, SessionEndedError } from './errors';
 import { useSessionStore as defaultStore } from './session';
@@ -42,6 +43,7 @@ export function createAuthActions(deps: AuthActionsDeps) {
 
         const user = await deps.api.getMe(deps.authedFetch);
         deps.store.getState().setSignedIn(user, tokens.accessToken);
+        void registerPushDevice(deps.authedFetch).catch(() => undefined);
       } catch (error) {
         if (
           (error instanceof ApiFailure && error.status === 401) ||
@@ -72,17 +74,20 @@ export function createAuthActions(deps: AuthActionsDeps) {
     const result = await deps.api.signup(email, password);
     await deps.storage.write(result.refreshToken);
     deps.store.getState().setSignedIn(result.user, result.accessToken);
+    void registerPushDevice(deps.authedFetch).catch(() => undefined);
   }
 
   async function signIn(email: string, password: string): Promise<void> {
     const result = await deps.api.login(email, password);
     await deps.storage.write(result.refreshToken);
     deps.store.getState().setSignedIn(result.user, result.accessToken);
+    void registerPushDevice(deps.authedFetch).catch(() => undefined);
   }
 
   async function logout(): Promise<void> {
     let stored: string | null = null;
     try {
+      await cleanupPushDevice(deps.authedFetch).catch(() => undefined);
       stored = await deps.storage.read();
       if (stored) {
         await deps.api.logout(stored);
@@ -101,6 +106,7 @@ export function createAuthActions(deps: AuthActionsDeps) {
   async function logoutAll(): Promise<void> {
     const accessToken = deps.store.getState().accessToken;
     try {
+      await cleanupPushDevice(deps.authedFetch).catch(() => undefined);
       if (accessToken) {
         await deps.api.logoutAll(accessToken);
       }
