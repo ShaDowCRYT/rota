@@ -83,6 +83,16 @@ Subscriptions move from `active` to `past_due` when the 30-day period ends. The 
 
 A 15-minute BullMQ scheduler handles renewals. A startup job catches up when the Render service wakes. If a webhook is missed, the scheduler verifies stale renewal payments by `tx_ref` through the same apply function as the webhook worker, so a payment cannot be applied twice. See decision [`0030`](docs/decisions/0030-billing-lifecycle-and-reconciliation.md) for the choices and Redis command estimate.
 
+## Settings and push notifications (server)
+
+The server now stores per-user settings at `GET /me/settings` and `PATCH /me/settings`. Settings include quiet hours, IANA time zone, notification type toggles (`shift_changes`, `swaps`, `billing`), language, and theme. The server sets every timestamp and the latest server write wins. The known offline-device weakness is documented in [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
+
+Device tokens are registered with `POST /devices` and removed with `DELETE /devices/:id`. Tokens are stored only in the global database and are never logged.
+
+Shift, swap, and billing changes write an activity event after their database transaction commits, then enqueue a BullMQ job. The job reads settings before sending, respects quiet hours and notification toggles, de-duplicates by event and user, and deletes device rows that Expo reports as invalid. `RUN_WORKER=true` starts the push worker in the same process. Android pushes require an EAS development build; Expo Go cannot receive them.
+
+From the `server` folder, run `npx tsx scripts/push-check.ts --quick` after the proof script exists. It uses a fake Expo provider and prints quiet-hours, mute, dedupe, and invalid-token results.
+
 ## How to run the app locally
 
 You need the server running first (see "How to run the server locally" above) and an Android phone with Expo Go, on the **same Wi-Fi** as your computer.
