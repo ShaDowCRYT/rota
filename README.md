@@ -91,7 +91,7 @@ Device tokens are registered with `POST /devices` and removed with `DELETE /devi
 
 Shift, swap, and billing changes write an activity event after their database transaction commits, then enqueue a BullMQ job. The job reads settings before sending, respects quiet hours and notification toggles, de-duplicates by event and user, and deletes device rows that Expo reports as invalid. `RUN_WORKER=true` starts the push worker in the same process. Android pushes require an EAS development build; Expo Go cannot receive them.
 
-From the `server` folder, run `npx tsx scripts/push-check.ts --quick` after the proof script exists. It uses a fake Expo provider and prints quiet-hours, mute, dedupe, and invalid-token results.
+From the `server` folder, run `npx tsx scripts/push-check.ts --quick` or `--full`. It uses a fake Expo provider and prints quiet-hours, mute, dedupe, and invalid-token results.
 
 ## How to run the app locally
 
