@@ -9,7 +9,10 @@ import { webhookEvents } from "../../db/schema/shard.js";
 import type { PaymentProvider, VerifiedTransaction } from "../../providers/payments/types.js";
 import type { PaymentRow, WebhookEventRow } from "./paymentRepository.js";
 import { FakeBillingRepository, FakePaymentRepository } from "../../test/fakeBilling.js";
-import { unusedActivityService } from "../../test/helpers.js";
+import {
+  unusedActivityService,
+  unusedNotificationEnqueuer,
+} from "../../test/helpers.js";
 
 const now = new Date("2026-01-01T00:00:00.000Z");
 
@@ -140,6 +143,7 @@ function workerWith(
     paymentRepository,
     transactions: (_teamId, work) => work(database.asDatabase() as never),
     activity: unusedActivityService,
+    notifications: unusedNotificationEnqueuer,
     now: () => now,
   });
 }

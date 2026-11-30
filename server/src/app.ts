@@ -11,12 +11,16 @@ import { createActivityRouter } from "./modules/activity/routes.js";
 import type { ActivityService } from "./modules/activity/types.js";
 import { createGoogleSignInService } from "./modules/auth/googleService.js";
 import { createAuthRouter } from "./modules/auth/routes.js";
+import { createDevicesRouter } from "./modules/devices/routes.js";
+import type { DeviceService } from "./modules/devices/types.js";
 import { createResetService } from "./modules/auth/resetService.js";
 import type { PasswordResetRepository } from "./modules/auth/resetTypes.js";
 import type { AuthService } from "./modules/auth/service.js";
 import type { PasswordService } from "./modules/auth/types.js";
 import { createShiftsRouter } from "./modules/shifts/routes.js";
 import type { ShiftsService } from "./modules/shifts/types.js";
+import { createSettingsRouter } from "./modules/settings/routes.js";
+import type { SettingsService } from "./modules/settings/types.js";
 import { createSwapsRouter } from "./modules/swaps/routes.js";
 import type { SwapsService } from "./modules/swaps/types.js";
 import { createTeamsRouter } from "./modules/teams/routes.js";
@@ -40,6 +44,8 @@ export interface AppDependencies {
   activityService: ActivityService;
   shiftsService: ShiftsService;
   swapsService: SwapsService;
+  deviceService?: DeviceService;
+  settingsService?: SettingsService;
   resetRepository: PasswordResetRepository;
   passwords: PasswordService;
   emailSender: EmailSender;
@@ -173,6 +179,14 @@ export function createApp(deps: AppDependencies): Express {
       deps.limiter,
     ),
   );
+  if (deps.deviceService !== undefined) {
+    app.use(createDevicesRouter(deps.authService, deps.deviceService, deps.limiter));
+  }
+  if (deps.settingsService !== undefined) {
+    app.use(
+      createSettingsRouter(deps.authService, deps.settingsService, deps.limiter),
+    );
+  }
   app.use(
     createShiftsRouter(
       deps.authService,

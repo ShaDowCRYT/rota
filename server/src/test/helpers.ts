@@ -14,6 +14,7 @@ import type {
 } from "../modules/auth/resetTypes.js";
 import type {
   ActivityEventInput,
+  ActivityEventView,
   ActivityRepository,
   ActivityRow,
   ActivityService,
@@ -32,6 +33,7 @@ import {
 import { createActivityService } from "../modules/activity/service.js";
 import { createAuthService } from "../modules/auth/service.js";
 import type { BillingService } from "../modules/billing/types.js";
+import type { NotificationEnqueuer } from "../modules/notifications/enqueue.js";
 import { createShiftsService } from "../modules/shifts/service.js";
 import type {
   NewShift,
@@ -196,11 +198,20 @@ export const unusedBillingService: BillingService = {
   },
 };
 
+export const unusedNotificationEnqueuer: NotificationEnqueuer = {
+  async enqueueNotification() {},
+};
+
 export const unusedActivityService: ActivityService = {
   async list() {
     return { items: [], nextCursor: null };
   },
-  async record() {},
+  async findById() {
+    return undefined;
+  },
+  async record() {
+    return "unused-event";
+  },
 };
 
 export const unusedShiftsService: ShiftsService = {
@@ -249,12 +260,13 @@ export class FakeActivityRepository implements ActivityRepository {
   readonly rows: FakeActivityRow[] = [];
   private sequence = 0;
 
-  async append(_executor: SqlExecutor, event: ActivityEventInput): Promise<void> {
+  async append(_executor: SqlExecutor, event: ActivityEventInput): Promise<string> {
     this.sequence += 1;
     const micros = String(this.sequence).padStart(6, "0");
     const createdAtText = `2026-01-01 00:00:00.${micros}+00`;
+    const id = randomUUID();
     this.rows.push({
-      id: randomUUID(),
+      id,
       teamId: event.teamId,
       type: event.type,
       actorId: event.actorId,
@@ -262,6 +274,24 @@ export class FakeActivityRepository implements ActivityRepository {
       createdAtText,
       createdAtDate: new Date(`2026-01-01T00:00:00.${micros}Z`),
     });
+    return id;
+  }
+
+  async findById(
+    teamId: string,
+    eventId: string,
+  ): Promise<ActivityEventView | undefined> {
+    const row = this.rows.find(
+      (item) => item.teamId === teamId && item.id === eventId,
+    );
+    if (row === undefined) return undefined;
+    return {
+      id: row.id,
+      type: row.type,
+      actorId: row.actorId,
+      payload: row.payload,
+      createdAt: row.createdAtDate.toISOString(),
+    };
   }
 
   async list(
@@ -573,6 +603,7 @@ export function createSchedulingHarness(
     shiftsService: createShiftsService({
       repository: shiftsRepository,
       activity: activityService,
+      notifications: unusedNotificationEnqueuer,
       teamsService,
       transactions: testTransactionRunner,
       now,
@@ -580,6 +611,7 @@ export function createSchedulingHarness(
     swapsService: createSwapsService({
       repository: swapsRepository,
       activity: activityService,
+      notifications: unusedNotificationEnqueuer,
       teamsService,
       transactions: testTransactionRunner,
       now,

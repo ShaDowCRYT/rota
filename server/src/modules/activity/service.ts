@@ -84,7 +84,11 @@ export function createActivityService(
       };
     },
 
-    record(executor, event) {
+    async findById(teamId, eventId) {
+      return repository.findById(teamId, eventId);
+    },
+
+    async record(executor, event) {
       return repository.append(executor, event);
     },
   };

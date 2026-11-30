@@ -1,5 +1,6 @@
 import { sql } from "drizzle-orm";
 import {
+  boolean,
   check,
   index,
   integer,
@@ -7,8 +8,10 @@ import {
   pgEnum,
   pgTable,
   primaryKey,
+  smallint,
   text,
   timestamp,
+  uniqueIndex,
   uuid,
 } from "drizzle-orm/pg-core";
 
@@ -169,4 +172,72 @@ export const idempotencyKeys = pgTable(
       .defaultNow(),
   },
   (table) => [primaryKey({ columns: [table.userId, table.key] })],
+);
+
+export const devices = pgTable(
+  "devices",
+  {
+    id: uuid("id")
+      .primaryKey()
+      .default(sql`gen_random_uuid()`),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    expoPushToken: text("expo_push_token").notNull().unique(),
+    platform: text("platform").notNull(),
+    deviceName: text("device_name"),
+    lastSeenAt: timestamp("last_seen_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    index("devices_user_id_idx").on(table.userId),
+    check("devices_platform_check", sql`${table.platform} = 'android'`),
+  ],
+);
+
+export const settings = pgTable("settings", {
+  userId: uuid("user_id")
+    .primaryKey()
+    .references(() => users.id, { onDelete: "cascade" }),
+  quietEnabled: boolean("quiet_enabled").notNull().default(false),
+  quietStartMin: smallint("quiet_start_min").notNull().default(1320),
+  quietEndMin: smallint("quiet_end_min").notNull().default(360),
+  timeZone: text("time_zone").notNull().default("UTC"),
+  notifTypes: jsonb("notif_types")
+    .notNull()
+    .default(sql`'{"shift_changes":true,"swaps":true,"billing":true}'::jsonb`),
+  language: text("language").notNull().default("en"),
+  theme: text("theme").notNull().default("system"),
+  fieldUpdatedAt: jsonb("field_updated_at")
+    .notNull()
+    .default(sql`'{}'::jsonb`),
+  updatedAt: timestamp("updated_at", { withTimezone: true })
+    .notNull()
+    .defaultNow(),
+}, (table) => [
+  check("settings_quiet_start_min_check", sql`${table.quietStartMin} between 0 and 1439`),
+  check("settings_quiet_end_min_check", sql`${table.quietEndMin} between 0 and 1439`),
+  check("settings_theme_check", sql`${table.theme} in ('light', 'dark', 'system')`),
+]);
+
+// Global group: notification_log stays here because event_id is only a UUID from a shard table.
+export const notificationLog = pgTable(
+  "notification_log",
+  {
+    id: uuid("id")
+      .primaryKey()
+      .default(sql`gen_random_uuid()`),
+    eventId: uuid("event_id").notNull(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    processedAt: timestamp("processed_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [uniqueIndex("notification_log_event_user_uq").on(table.eventId, table.userId)],
 );

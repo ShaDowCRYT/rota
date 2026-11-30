@@ -1,12 +1,17 @@
 import type { TransactionRunner } from "../../db/types.js";
 import { HttpError, isUniqueViolation } from "../../lib/errors.js";
 import type { ActivityService } from "../activity/types.js";
+import {
+  NotificationCollector,
+  type NotificationEnqueuer,
+} from "../notifications/enqueue.js";
 import type { TeamsService } from "../teams/types.js";
 import type { SwapRequestRecord, SwapRequestView, SwapsRepository, SwapsService } from "./types.js";
 
 export interface SwapsServiceDeps {
   repository: SwapsRepository;
   activity: ActivityService;
+  notifications: NotificationEnqueuer;
   teamsService: TeamsService;
   transactions: TransactionRunner;
   now: () => Date;
@@ -41,6 +46,7 @@ function requestPayload(request: SwapRequestRecord) {
 }
 
 function recordedEvent(
+  collector: NotificationCollector,
   activity: ActivityService,
   executor: Parameters<ActivityService["record"]>[0],
   teamId: string,
@@ -48,7 +54,12 @@ function recordedEvent(
   type: string,
   payload: Record<string, unknown>,
 ): Promise<void> {
-  return activity.record(executor, { teamId, type, actorId: userId, payload });
+  return collector.record(activity, executor, {
+    teamId,
+    type,
+    actorId: userId,
+    payload,
+  });
 }
 
 export function createSwapsService(deps: SwapsServiceDeps): SwapsService {
@@ -82,8 +93,9 @@ export function createSwapsService(deps: SwapsServiceDeps): SwapsService {
       }
 
       try {
-        return await deps.transactions(teamId, async (executor) => {
-          const created = await deps.repository.create(executor, {
+        const collector = new NotificationCollector(deps.notifications);
+        const created = await deps.transactions(teamId, async (executor) => {
+          const request = await deps.repository.create(executor, {
             teamId,
             shiftId,
             requesterId: userId,
@@ -91,16 +103,19 @@ export function createSwapsService(deps: SwapsServiceDeps): SwapsService {
           });
 
           await recordedEvent(
+            collector,
             deps.activity,
             executor,
             teamId,
             userId,
             "swap_requested",
-            requestPayload(created),
+            requestPayload(request),
           );
 
-          return toView(created);
+          return request;
         });
+        await collector.flush();
+        return toView(created);
       } catch (error) {
         if (isUniqueViolation(error)) {
           throw new HttpError(409, "A swap request is already pending");
@@ -137,6 +152,7 @@ export function createSwapsService(deps: SwapsServiceDeps): SwapsService {
         await assertMember(teamId, newAssigneeId);
       }
 
+      const collector = new NotificationCollector(deps.notifications);
       const outcome = await deps.transactions(teamId, async (executor) => {
         const result = await deps.repository.decide(
           executor,
@@ -149,16 +165,23 @@ export function createSwapsService(deps: SwapsServiceDeps): SwapsService {
 
         if (result.kind === "decided") {
           await recordedEvent(
+            collector,
             deps.activity,
             executor,
             teamId,
             userId,
             decision === "approved" ? "swap_approved" : "swap_rejected",
-            requestPayload(result.request),
+            {
+              ...requestPayload(result.request),
+              ...(decision === "approved"
+                ? { assigneeId: result.shift?.assigneeId ?? newAssigneeId }
+                : {}),
+            },
           );
 
           if (decision === "approved" && result.shift !== undefined) {
             await recordedEvent(
+              collector,
               deps.activity,
               executor,
               teamId,
@@ -176,6 +199,7 @@ export function createSwapsService(deps: SwapsServiceDeps): SwapsService {
 
         return result;
       });
+      await collector.flush();
 
       switch (outcome.kind) {
         case "decided":
@@ -201,6 +225,7 @@ export function createSwapsService(deps: SwapsServiceDeps): SwapsService {
         throw new HttpError(403, "Forbidden");
       }
 
+      const collector = new NotificationCollector(deps.notifications);
       const outcome = await deps.transactions(teamId, async (executor) => {
         const result = await deps.repository.decide(
           executor,
@@ -212,6 +237,7 @@ export function createSwapsService(deps: SwapsServiceDeps): SwapsService {
 
         if (result.kind === "decided") {
           await recordedEvent(
+            collector,
             deps.activity,
             executor,
             teamId,
@@ -223,6 +249,7 @@ export function createSwapsService(deps: SwapsServiceDeps): SwapsService {
 
         return result;
       });
+      await collector.flush();
 
       if (outcome.kind === "already_decided") {
         throw alreadyDecidedError();

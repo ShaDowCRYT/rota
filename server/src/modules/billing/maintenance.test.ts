@@ -10,7 +10,10 @@ import type { EmailSender } from "../../providers/email.js";
 import type { ActivityService } from "../activity/types.js";
 import type { SqlExecutor } from "../../db/types.js";
 import { FakeBillingRepository, FakePaymentRepository } from "../../test/fakeBilling.js";
-import { unusedActivityService } from "../../test/helpers.js";
+import {
+  unusedActivityService,
+  unusedNotificationEnqueuer,
+} from "../../test/helpers.js";
 
 function providerFor(verified: VerifiedTransaction): PaymentProvider {
   return {
@@ -76,6 +79,7 @@ function depsFor(
     provider,
     email,
     activity,
+    notifications: unusedNotificationEnqueuer,
     currency: "USD",
     ensureRenewalCheckout: async () => ({
       checkoutUrl: "https://payments.test/checkout",
@@ -129,8 +133,12 @@ describe("billing maintenance", () => {
       async list() {
         return { items: [], nextCursor: null };
       },
+      async findById() {
+        return undefined;
+      },
       async record(_executor, event) {
         events.push(event.type);
+        return randomUUID();
       },
     };
     const repository = new FakeBillingRepository();

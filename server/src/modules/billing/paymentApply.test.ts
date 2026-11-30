@@ -7,7 +7,10 @@ import type { PaymentRow } from "./paymentRepository.js";
 import type { SubscriptionRow } from "./types.js";
 import type { VerifiedTransaction } from "../../providers/payments/types.js";
 import { FakeBillingRepository, FakePaymentRepository } from "../../test/fakeBilling.js";
-import { unusedActivityService } from "../../test/helpers.js";
+import {
+  unusedActivityService,
+  unusedNotificationEnqueuer,
+} from "../../test/helpers.js";
 import type { SqlExecutor } from "../../db/types.js";
 
 const now = new Date("2026-02-01T00:00:00.000Z");
@@ -69,6 +72,7 @@ function depsFor(repository: FakeBillingRepository, paymentRepository: FakePayme
     transactions: <T>(_teamId: string, work: (executor: SqlExecutor) => T | Promise<T>): Promise<T> =>
       Promise.resolve(work({} as SqlExecutor)),
     activity: unusedActivityService,
+    notifications: unusedNotificationEnqueuer,
     now: () => now,
   };
 }

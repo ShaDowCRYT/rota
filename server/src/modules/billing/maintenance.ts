@@ -7,6 +7,10 @@ import type { EmailSender } from "../../providers/email.js";
 import type { CheckoutResult } from "./types.js";
 import type { ActivityService } from "../activity/types.js";
 import {
+  NotificationCollector,
+  type NotificationEnqueuer,
+} from "../notifications/enqueue.js";
+import {
   NOTICE_LEVEL_DUE,
   NOTICE_LEVEL_REMINDER,
   nextState,
@@ -25,6 +29,7 @@ export interface BillingMaintenanceDeps {
   provider: PaymentProvider;
   email: EmailSender;
   activity: ActivityService;
+  notifications: NotificationEnqueuer;
   currency: string;
   ensureRenewalCheckout: (
     teamId: string,
@@ -93,6 +98,7 @@ export async function runBillingMaintenance(
     const ownerId = await deps.repository.getTeamOwnerId(subscription.teamId);
     const ownerEmail = ownerId === undefined ? undefined : await deps.repository.getOwnerEmail(ownerId);
     const actorId = ownerId ?? "system";
+    const collector = new NotificationCollector(deps.notifications);
 
     await deps.transactions(subscription.teamId, async (executor) => {
       await deps.repository.upsertSubscription(executor, {
@@ -135,7 +141,7 @@ export async function runBillingMaintenance(
         }
 
         if (action.type === "notify_owner") {
-          await deps.activity.record(executor, {
+          await collector.record(deps.activity, executor, {
             teamId: subscription.teamId,
             type:
               action.noticeLevel === NOTICE_LEVEL_DUE
@@ -154,7 +160,7 @@ export async function runBillingMaintenance(
           continue;
         }
 
-        await deps.activity.record(executor, {
+        await collector.record(deps.activity, executor, {
           teamId: subscription.teamId,
           type: "billing_access_restricted",
           actorId,
@@ -163,6 +169,7 @@ export async function runBillingMaintenance(
         result.restrictionsApplied += 1;
       }
     });
+    await collector.flush();
 
     result.transitionsApplied += 1;
   }
@@ -178,11 +185,12 @@ export async function runBillingMaintenance(
           repository: deps.repository,
           transactions: deps.transactions,
           activity: deps.activity,
+          notifications: deps.notifications,
           now: deps.now,
         },
         { teamId: payment.teamId, txRef: payment.txRef, verified },
       );
-      if (applied !== "missing") result.paymentsReconciled += 1;
+      if (applied === "applied") result.paymentsReconciled += 1;
     } catch (error) {
       logger.warn("billing reconciliation attempt failed", {
         teamId: payment.teamId,
