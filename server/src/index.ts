@@ -23,6 +23,13 @@ import { createActivityService } from "./modules/activity/service.js";
 import { createAuthRepository } from "./modules/auth/repository.js";
 import { createPasswordResetRepository } from "./modules/auth/resetRepository.js";
 import { createAuthService } from "./modules/auth/service.js";
+import { createDeviceRepository } from "./modules/devices/repository.js";
+import { createDeviceService } from "./modules/devices/service.js";
+import { createSettingsRepository } from "./modules/settings/repository.js";
+import { createSettingsService } from "./modules/settings/service.js";
+import { createNotificationEnqueuer } from "./modules/notifications/enqueue.js";
+import { createNotificationLogRepository } from "./modules/notifications/repository.js";
+import { createNotificationJobProcessor } from "./modules/notifications/worker.js";
 import { createShiftsRepository } from "./modules/shifts/repository.js";
 import { createShiftsService } from "./modules/shifts/service.js";
 import { createSwapsRepository } from "./modules/swaps/repository.js";
@@ -35,6 +42,7 @@ import { createBillingService } from "./modules/billing/service.js";
 import { createIdempotencyRepository } from "./modules/billing/idempotencyRepository.js";
 import { createPaymentRepository } from "./modules/billing/paymentRepository.js";
 import { createDevEmailSender } from "./providers/email.js";
+import { createExpoPushProvider } from "./providers/push/expo.js";
 import { createFlutterwaveProvider } from "./providers/payments/flutterwave.js";
 import {
   createBillingMaintenanceQueue,
@@ -49,6 +57,8 @@ import {
 import { createBillingWebhookWorker } from "./modules/billing/worker.js";
 import { createBillingMaintenanceProcessor } from "./modules/billing/maintenance.js";
 import { reenqueueUnprocessedWebhookEvents } from "./modules/billing/recovery.js";
+import { createPushQueue, createPushWorker } from "./jobs/pushQueue.js";
+import { createPushQueueAdapter } from "./jobs/pushQueueAdapter.js";
 
 initSentry({ dsn: env.SENTRY_DSN, environment: env.NODE_ENV });
 
@@ -92,6 +102,17 @@ const billingMaintenanceQueue = billingMaintenanceRuntime
 const emailSender = createDevEmailSender(env.NODE_ENV);
 
 const activityService = createActivityService(createActivityRepository());
+const deviceService = createDeviceService({
+  repository: createDeviceRepository(database),
+  now: () => new Date(),
+});
+const settingsService = createSettingsService({
+  repository: createSettingsRepository(database),
+  now: () => new Date(),
+});
+const pushRuntime = env.REDIS_URL ? createPushQueue({ redisUrl: env.REDIS_URL }) : undefined;
+const pushQueue = pushRuntime ? createPushQueueAdapter(pushRuntime) : undefined;
+const notificationEnqueuer = createNotificationEnqueuer(pushQueue);
 const billingService = createBillingService({
   repository: createBillingRepository(database),
   paymentRepository: createPaymentRepository(),
@@ -115,6 +136,7 @@ configureSeatLimitService(billingService);
 const shiftsService = createShiftsService({
   repository: createShiftsRepository(),
   activity: activityService,
+  notifications: notificationEnqueuer,
   teamsService,
   transactions: runShardTransaction,
   now: () => new Date(),
@@ -123,6 +145,7 @@ const shiftsService = createShiftsService({
 const swapsService = createSwapsService({
   repository: createSwapsRepository(),
   activity: activityService,
+  notifications: notificationEnqueuer,
   teamsService,
   transactions: runShardTransaction,
   now: () => new Date(),
@@ -145,6 +168,8 @@ const app = createApp({
   activityService,
   shiftsService,
   swapsService,
+  deviceService,
+  settingsService,
   resetRepository: createPasswordResetRepository(database),
   passwords,
   emailSender,
@@ -169,6 +194,7 @@ if (env.RUN_WORKER && paymentsEnabled && paymentProvider && env.REDIS_URL) {
       paymentRepository: createPaymentRepository(),
       transactions: runShardTransaction,
       activity: activityService,
+      notifications: notificationEnqueuer,
       now: () => new Date(),
     }),
   );
@@ -194,6 +220,7 @@ if (
       provider: paymentProvider,
       email: emailSender,
       activity: activityService,
+      notifications: notificationEnqueuer,
       currency: env.BILLING_CURRENCY,
       ensureRenewalCheckout: (teamId, paymentId, email) =>
         billingService.createRenewalCheckout(teamId, paymentId, email),
@@ -206,6 +233,23 @@ if (
       error: getErrorMessage(error),
     });
   });
+}
+
+let pushWorker: ReturnType<typeof createPushWorker> | undefined;
+if (env.RUN_WORKER && env.REDIS_URL && pushQueue !== undefined) {
+  pushWorker = createPushWorker(
+    { redisUrl: env.REDIS_URL },
+    createNotificationJobProcessor({
+      activity: activityService,
+      teams: teamsService,
+      settings: settingsService,
+      devices: deviceService,
+      notificationLog: createNotificationLogRepository(database),
+      queue: pushQueue,
+      push: createExpoPushProvider(),
+      now: () => new Date(),
+    }),
+  );
 }
 
 Sentry.setupExpressErrorHandler(app);
@@ -257,6 +301,16 @@ async function shutdown(signal: NodeJS.Signals): Promise<void> {
       exitCode = 1;
     }
   }
+  if (pushWorker !== undefined) {
+    try {
+      await pushWorker.close();
+    } catch (error) {
+      logger.error("failed to close push worker", {
+        error: getErrorMessage(error),
+      });
+      exitCode = 1;
+    }
+  }
   if (billingMaintenanceRuntime !== undefined) {
     try {
       await billingMaintenanceRuntime.close();
@@ -272,6 +326,16 @@ async function shutdown(signal: NodeJS.Signals): Promise<void> {
       await billingQueueRuntime.close();
     } catch (error) {
       logger.error("failed to close billing queue", {
+        error: getErrorMessage(error),
+      });
+      exitCode = 1;
+    }
+  }
+  if (pushRuntime !== undefined) {
+    try {
+      await pushRuntime.close();
+    } catch (error) {
+      logger.error("failed to close push queue", {
         error: getErrorMessage(error),
       });
       exitCode = 1;

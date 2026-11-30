@@ -1,5 +1,9 @@
 import type { TransactionRunner } from "../../db/types.js";
 import type { ActivityService } from "../activity/types.js";
+import {
+  NotificationCollector,
+  type NotificationEnqueuer,
+} from "../notifications/enqueue.js";
 import type { VerifiedTransaction } from "../../providers/payments/types.js";
 import type { PlanId } from "./proration.js";
 import type { PaymentRepository } from "./paymentRepository.js";
@@ -14,6 +18,7 @@ export interface ApplyPaymentDeps {
   repository: BillingRepository;
   transactions: TransactionRunner;
   activity: ActivityService;
+  notifications: NotificationEnqueuer;
   now: () => Date;
 }
 
@@ -58,26 +63,29 @@ export async function applyVerifiedPayment(
     currencyMatches;
 
   if (!verified) {
+    const collector = new NotificationCollector(deps.notifications);
     await deps.transactions(input.teamId, async (executor) => {
       await deps.paymentRepository.markPaymentFailedForVerification(
         executor,
         input.txRef,
         input.verified.providerTxId,
       );
-      await deps.activity.record(executor, {
+      await collector.record(deps.activity, executor, {
         teamId: input.teamId,
         type: "billing_payment_failed",
         actorId: payment.createdBy,
         payload: { kind: payment.kind, planId: payment.planId, seats: payment.seats },
       });
     });
+    await collector.flush();
     return "mismatch";
   }
 
   const overpaid = input.verified.amountCents > payment.amountCents;
   const planId = asPlanId(payment.planId) ?? "starter";
 
-  return deps.transactions(input.teamId, async (executor) => {
+  const collector = new NotificationCollector(deps.notifications);
+  const result = await deps.transactions(input.teamId, async (executor) => {
     const claimed = await deps.paymentRepository.markPaymentSucceeded(
       executor,
       input.txRef,
@@ -108,7 +116,7 @@ export async function applyVerifiedPayment(
           periodEnd: null,
           idempotencyRef: `${input.txRef}:duplicate-initial`,
         });
-        await deps.activity.record(executor, {
+        await collector.record(deps.activity, executor, {
           teamId: input.teamId,
           type: "billing_duplicate_payment",
           actorId: payment.createdBy,
@@ -219,7 +227,7 @@ export async function applyVerifiedPayment(
       });
     }
 
-    await deps.activity.record(executor, {
+    await collector.record(deps.activity, executor, {
       teamId: input.teamId,
       type: "billing_payment_succeeded",
       actorId: payment.createdBy,
@@ -232,4 +240,6 @@ export async function applyVerifiedPayment(
     });
     return "applied";
   });
+  await collector.flush();
+  return result;
 }

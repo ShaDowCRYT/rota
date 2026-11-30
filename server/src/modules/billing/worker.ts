@@ -4,6 +4,7 @@ import type { TransactionRunner } from "../../db/types.js";
 import { getErrorMessage } from "../../lib/errors.js";
 import { logger } from "../../lib/logger.js";
 import type { ActivityService } from "../activity/types.js";
+import type { NotificationEnqueuer } from "../notifications/enqueue.js";
 import type { PaymentProvider } from "../../providers/payments/types.js";
 import { applyVerifiedPayment } from "./paymentApply.js";
 import type { PaymentRepository } from "./paymentRepository.js";
@@ -20,6 +21,7 @@ export interface BillingWorkerDeps {
   paymentRepository: PaymentRepository;
   transactions: TransactionRunner;
   activity: ActivityService;
+  notifications: NotificationEnqueuer;
   now: () => Date;
 }
 
@@ -75,6 +77,7 @@ export function createBillingWebhookWorker(
         repository: deps.repository,
         transactions: deps.transactions,
         activity: deps.activity,
+        notifications: deps.notifications,
         now: deps.now,
       },
       { teamId: shardTeamId, txRef, verified },

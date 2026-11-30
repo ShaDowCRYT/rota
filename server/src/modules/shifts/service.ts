@@ -1,5 +1,9 @@
 import { HttpError } from "../../lib/errors.js";
 import type { ActivityService } from "../activity/types.js";
+import {
+  NotificationCollector,
+  type NotificationEnqueuer,
+} from "../notifications/enqueue.js";
 import type { TeamsService } from "../teams/types.js";
 import type { TransactionRunner } from "../../db/types.js";
 import type {
@@ -20,6 +24,7 @@ const MAX_LIST_RANGE_MS = 62 * DAY_MS;
 export interface ShiftsServiceDeps {
   repository: ShiftsRepository;
   activity: ActivityService;
+  notifications: NotificationEnqueuer;
   teamsService: TeamsService;
   transactions: TransactionRunner;
   now: () => Date;
@@ -71,6 +76,7 @@ export function createShiftsService(deps: ShiftsServiceDeps): ShiftsService {
       await assertAssignee(teamId, input.assigneeId);
       assertTimes(input.startsAt, input.endsAt, deps.now());
 
+      const collector = new NotificationCollector(deps.notifications);
       const shift = await deps.transactions(teamId, async (executor) => {
         await deps.repository.lockAssignee(executor, teamId, input.assigneeId);
 
@@ -89,7 +95,7 @@ export function createShiftsService(deps: ShiftsServiceDeps): ShiftsService {
           createdBy: userId,
         });
 
-        await deps.activity.record(executor, {
+        await collector.record(deps.activity, executor, {
           teamId,
           type: "shift_created",
           actorId: userId,
@@ -98,6 +104,7 @@ export function createShiftsService(deps: ShiftsServiceDeps): ShiftsService {
 
         return created;
       });
+      await collector.flush();
 
       return toView(shift);
     },
@@ -133,6 +140,7 @@ export function createShiftsService(deps: ShiftsServiceDeps): ShiftsService {
       await assertAssignee(teamId, times.assigneeId);
       assertTimes(times.startsAt, times.endsAt, deps.now());
 
+      const collector = new NotificationCollector(deps.notifications);
       const result = await deps.transactions(teamId, async (executor) => {
         const lockTargets = [...new Set([current.assigneeId, times.assigneeId])].sort();
         for (const assigneeId of lockTargets) {
@@ -159,7 +167,7 @@ export function createShiftsService(deps: ShiftsServiceDeps): ShiftsService {
           throw new HttpError(404, "Shift not found");
         }
 
-        await deps.activity.record(executor, {
+        await collector.record(deps.activity, executor, {
           teamId,
           type: "shift_updated",
           actorId: userId,
@@ -167,19 +175,21 @@ export function createShiftsService(deps: ShiftsServiceDeps): ShiftsService {
         });
 
         if (updated.cancelledSwapId !== null) {
-          await deps.activity.record(executor, {
+          await collector.record(deps.activity, executor, {
             teamId,
             type: "swap_cancelled",
             actorId: userId,
             payload: {
               shiftId,
               swapRequestId: updated.cancelledSwapId,
+              requesterId: current.assigneeId,
             },
           });
         }
 
         return updated.shift;
       });
+      await collector.flush();
 
       return toView(result);
     },
@@ -190,19 +200,21 @@ export function createShiftsService(deps: ShiftsServiceDeps): ShiftsService {
         throw new HttpError(404, "Shift not found");
       }
 
+      const collector = new NotificationCollector(deps.notifications);
       const removed = await deps.transactions(teamId, async (executor) => {
         const didRemove = await deps.repository.remove(executor, teamId, shiftId);
         if (!didRemove) {
           throw new HttpError(404, "Shift not found");
         }
 
-        await deps.activity.record(executor, {
+        await collector.record(deps.activity, executor, {
           teamId,
           type: "shift_deleted",
           actorId: userId,
           payload: shiftPayload(current),
         });
       });
+      await collector.flush();
 
       return removed;
     },

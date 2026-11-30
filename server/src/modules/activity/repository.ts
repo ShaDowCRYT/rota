@@ -23,7 +23,7 @@ function toActivityRow(row: Record<string, unknown>): ActivityRow {
 export function createActivityRepository(): ActivityRepository {
   return {
     async append(executor: SqlExecutor, event) {
-      await executor.execute(sql`
+      const result = await executor.execute(sql`
         insert into activity_events (team_id, type, actor_id, payload)
         values (
           ${event.teamId},
@@ -31,7 +31,37 @@ export function createActivityRepository(): ActivityRepository {
           ${event.actorId},
           ${JSON.stringify(event.payload)}::jsonb
         )
+        returning id::text as id
       `);
+      const id = result.rows[0]?.id;
+      if (typeof id !== "string") throw new Error("Activity insert returned no id");
+      return id;
+    },
+
+    async findById(teamId, eventId) {
+      const result = await getShardFor(teamId).execute(sql`
+        select
+          id::text as id,
+          type,
+          actor_id::text as actor_id,
+          payload,
+          created_at::text as created_at_text,
+          created_at
+        from activity_events
+        where team_id = ${teamId} and id = ${eventId}::uuid
+        limit 1
+      `);
+      const row = result.rows[0];
+      if (row === undefined) return undefined;
+
+      const mapped = toActivityRow(row);
+      return {
+        id: mapped.id,
+        type: mapped.type,
+        actorId: mapped.actorId,
+        payload: mapped.payload,
+        createdAt: mapped.createdAtDate.toISOString(),
+      };
     },
 
     async list(teamId, cursorTimeText, cursorId, limit) {

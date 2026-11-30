@@ -30,7 +30,8 @@ export interface ActivityRow {
 }
 
 export interface ActivityRepository {
-  append(executor: SqlExecutor, event: ActivityEventInput): Promise<void>;
+  append(executor: SqlExecutor, event: ActivityEventInput): Promise<string>;
+  findById(teamId: string, eventId: string): Promise<ActivityEventView | undefined>;
   list(
     teamId: string,
     cursorTimeText: string | undefined,
@@ -46,5 +47,6 @@ export interface ActivityService {
     cursor: string | undefined,
     limit: number,
   ): Promise<ActivityPage>;
-  record(executor: SqlExecutor, event: ActivityEventInput): Promise<void>;
+  findById(teamId: string, eventId: string): Promise<ActivityEventView | undefined>;
+  record(executor: SqlExecutor, event: ActivityEventInput): Promise<string>;
 }
