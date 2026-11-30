@@ -226,6 +226,22 @@ export function billingCheckoutRateLimit(limiter: RateLimiter): RequestHandler {
   });
 }
 
+export function deviceRegisterRateLimit(limiter: RateLimiter): RequestHandler {
+  return rateLimit(limiter, {
+    limit: 30,
+    windowSeconds: 3600,
+    key: (req) => `rl:devices:register:user:${req.user?.id ?? "unknown"}`,
+  });
+}
+
+export function settingsPatchRateLimit(limiter: RateLimiter): RequestHandler {
+  return rateLimit(limiter, {
+    limit: 60,
+    windowSeconds: 3600,
+    key: (req) => `rl:settings:patch:user:${req.user?.id ?? "unknown"}`,
+  });
+}
+
 export function billingWebhookRateLimit(limiter: RateLimiter): RequestHandler {
   return async (req, _res, next) => {
     try {
