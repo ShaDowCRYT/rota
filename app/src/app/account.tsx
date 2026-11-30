@@ -69,6 +69,14 @@ export default function AccountRoute() {
         />
 
         <Button
+          label="Settings"
+          variant="secondary"
+          onPress={() => router.push('/settings')}
+          disabled={busy !== 'none'}
+          accessibilityLabel="Open settings"
+        />
+
+        <Button
           label="Log out"
           variant="secondary"
           onPress={() => void handleLogout()}
