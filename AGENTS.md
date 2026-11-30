@@ -27,7 +27,7 @@ Never change, swap, upgrade, or "improve" these.
   - Starter: 2000, up to 5 seats, no extra seats.
   - Team: 5000, up to 15 seats, extra seat 300.
   - Business: 12000, up to 40 seats, extra seat 200.
-- Banned: Redux, Prisma, Hono, NestJS, Next.js API routes, other queue libraries, other test runners, AsyncStorage for tokens.
+- Banned: Redux, Prisma, Hono, NestJS, Next.js API routes, other queue libraries, other test runners, AsyncStorage for tokens/credentials/secrets. Exception: AsyncStorage is allowed ONLY in `app/src/features/offline` for the non-sensitive TanStack Query cache.
 - Do not add any package that is not listed here. Ask first and say what it does.
 
 Decided by the developer. These are locked too (details in `docs/decisions/0001-rota-open-decisions.md`):
@@ -69,7 +69,7 @@ Breaking ANY rule below means the task FAILED, even if the code runs and the tes
 13. Every query on team data filters by `team_id`. A user in Team A must never read Team B data. (RBAC-2)
 14. Validate every request body, query, and param with Zod before using it. Reject bad input with 400.
 15. No secrets in the repo, the app, or the chat. Secrets live only in server environment variables. Never put a secret in an `EXPO_PUBLIC_` variable. Keep `.env.example` current with names only. Never commit `.env`.
-16. Store tokens in the app with expo-secure-store only. Never AsyncStorage or localStorage. (AUTH-3)
+16. Store tokens in the app with expo-secure-store only. Never AsyncStorage or localStorage for tokens, credentials, or secrets. AsyncStorage is allowed ONLY in `app/src/features/offline` for the non-sensitive TanStack Query cache. (AUTH-3)
 17. Access tokens are short-lived. The refresh token rotates on every use. A reused refresh token gets 401 and revokes its whole token family. Log-out-all revokes every refresh token for the user. (AUTH-3, 4, 5)
 18. Hash passwords with a strong, slow hash. Store only hashes of invite, reset, and refresh tokens. Invite and reset tokens are single-use and expire. (AUTH-1, 6, 7)
 19. Rate limit with Redis, never an in-memory object. Cover login, password reset, invites, payment start, and expensive endpoints, per user and per IP. Return 429. (AUTH-8)

@@ -8,6 +8,9 @@ import { bootstrapSession } from '../features/auth/authActions';
 import { configureGoogle } from '../features/auth/googleClient';
 import { getGoogleWebClientId } from '../features/auth/googleConfig';
 import { useSessionStore } from '../features/auth/session';
+import { configurePushChannel } from '../features/push';
+import '../features/push/pushHandler';
+import { usePushNotificationRouting } from '../features/push/usePushNotificationRouting';
 import { useTheme } from '../theme/useTheme';
 
 const queryClient = new QueryClient({
@@ -24,6 +27,7 @@ const queryClient = new QueryClient({
 
 function RootNavigator() {
   const status = useSessionStore((state) => state.status);
+  usePushNotificationRouting(status === 'signedIn');
 
   return (
     <Stack screenOptions={{ headerShown: false }}>
@@ -40,6 +44,7 @@ function RootNavigator() {
       <Stack.Protected guard={status === 'signedIn'}>
         <Stack.Screen name="home" />
         <Stack.Screen name="account" />
+        <Stack.Screen name="settings" />
         <Stack.Screen name="create-team" />
         <Stack.Screen name="team" />
       </Stack.Protected>
@@ -52,6 +57,7 @@ export default function RootLayout() {
 
   useEffect(() => {
     void bootstrapSession();
+    void configurePushChannel().catch(() => undefined);
     const webClientId = getGoogleWebClientId();
     if (webClientId) {
       configureGoogle(webClientId);

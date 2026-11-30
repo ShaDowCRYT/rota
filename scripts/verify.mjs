@@ -233,6 +233,64 @@ function checkEnvIgnored() {
   return mark(label, notIgnored.length === 0);
 }
 
+function checkAsyncStorageScope() {
+  const label =
+    "Rule scan: AsyncStorage only in app/src/features/offline";
+  log("\nRule scan: AsyncStorage scope");
+  const packageName = "@react-native-async-storage/async-storage";
+  const allowedPrefixes = ["app/src/features/offline/"];
+  const allowedFiles = new Set([
+    "AGENTS.md",
+    "app/AGENTS.md",
+    "scripts/verify.mjs",
+    "app/package.json",
+    "app/package-lock.json",
+  ]);
+
+  let files;
+  try {
+    files = listTrackedFiles();
+  } catch (error) {
+    process.stderr.write(`${redact(error.message)}\n`);
+    return mark(label, false);
+  }
+
+  const hits = [];
+  for (const file of files) {
+    if (allowedFiles.has(file)) {
+      continue;
+    }
+    if (file.startsWith("docs/")) {
+      continue;
+    }
+    if (allowedPrefixes.some((prefix) => file.startsWith(prefix))) {
+      continue;
+    }
+    const absolute = path.join(root, file);
+    let content;
+    try {
+      if (!fs.statSync(absolute).isFile()) {
+        continue;
+      }
+      content = fs.readFileSync(absolute, "utf8");
+    } catch {
+      continue;
+    }
+    if (content.includes("\0")) {
+      continue;
+    }
+    if (content.includes(packageName) || /\bAsyncStorage\b/.test(content)) {
+      hits.push(file);
+    }
+  }
+
+  for (const hit of hits) {
+    log(`  Found: ${hit}`);
+  }
+
+  return mark(label, hits.length === 0);
+}
+
 function isEnvFile(name) {
   return (
     name === ".env" ||
@@ -371,6 +429,9 @@ function main() {
     return finish();
   }
   if (!checkEnvIgnored()) {
+    return finish();
+  }
+  if (!checkAsyncStorageScope()) {
     return finish();
   }
   if (!runIsolatedServerTests()) {
