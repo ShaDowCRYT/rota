@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { View } from 'react-native';
 import { useQuery } from '@tanstack/react-query';
 import { useRouter } from 'expo-router';
@@ -21,7 +21,9 @@ import {
   listShifts,
   SHIFT_GC_TIME,
   SHIFT_STALE_TIME,
+  type Shift,
 } from '../../../../features/shifts/shiftsApi';
+import { readShiftsCache, saveShiftsCache } from '../../../../features/offline/shiftsStorage';
 import { swapLabelForShift } from '../../../../features/swaps/optimistic';
 import {
   listSwaps,
@@ -49,12 +51,34 @@ export default function ScheduleTab() {
   );
   const week = useMemo(() => getWeekRange(anchorIso, timeZone), [anchorIso, timeZone]);
 
+  const [cachedShifts, setCachedShifts] = useState<Shift[] | null>(null);
+  const [cachedSavedAt, setCachedSavedAt] = useState<string | null>(null);
+
   const shiftsQuery = useQuery({
     queryKey: ['team', teamId, 'shifts', week.start, week.end],
-    queryFn: () => listShifts(teamId, week.start, week.end),
+    queryFn: async () => {
+      const shifts = await listShifts(teamId, week.start, week.end);
+      const savedAt = new Date().toISOString();
+      await saveShiftsCache({ teamId, from: week.start, to: week.end, savedAt, shifts });
+      setCachedShifts(shifts);
+      setCachedSavedAt(savedAt);
+      return shifts;
+    },
     staleTime: SHIFT_STALE_TIME,
     gcTime: SHIFT_GC_TIME,
   });
+
+  useEffect(() => {
+    let active = true;
+    void readShiftsCache(teamId, week.start, week.end).then((cached) => {
+      if (!active || !cached) return;
+      setCachedShifts(cached.shifts as Shift[]);
+      setCachedSavedAt(cached.savedAt);
+    });
+    return () => {
+      active = false;
+    };
+  }, [teamId, week.end, week.start]);
   const membersQuery = useQuery({
     queryKey: ['team', teamId, 'members'],
     queryFn: () => getMembers(teamId),
@@ -69,9 +93,14 @@ export default function ScheduleTab() {
   });
   const roleQuery = useTeamRole(teamId);
 
+  const shiftsToShow = useMemo(
+    () => shiftsQuery.data ?? cachedShifts ?? [],
+    [cachedShifts, shiftsQuery.data],
+  );
+  const showingCached = !shiftsQuery.data && !!cachedShifts;
   const groups = useMemo(
-    () => groupShiftsByDay(shiftsQuery.data ?? [], timeZone),
-    [shiftsQuery.data, timeZone],
+    () => groupShiftsByDay(shiftsToShow, timeZone),
+    [shiftsToShow, timeZone],
   );
   const emailById = useMemo(() => {
     const entries = (membersQuery.data ?? []).map((member) => [member.id, member.email] as const);
@@ -79,7 +108,7 @@ export default function ScheduleTab() {
   }, [membersQuery.data]);
 
   const loading =
-    shiftsQuery.isPending || membersQuery.isPending || swapsQuery.isPending || roleQuery.query.isPending;
+    (shiftsQuery.isPending && !cachedShifts) || membersQuery.isPending || swapsQuery.isPending || roleQuery.query.isPending;
   const error =
     shiftsQuery.error ?? membersQuery.error ?? swapsQuery.error ?? roleQuery.query.error;
   const refreshing =
@@ -136,15 +165,29 @@ export default function ScheduleTab() {
 
       {loading ? <StateView loading /> : null}
 
-      {error && !loading ? (
+      {error && !loading && !showingCached ? (
         <StateView
           errorMessage={mapError(error, 'team').message}
           onRetry={() => void refresh()}
         />
       ) : null}
 
-      {!loading && !error && shiftsQuery.data?.length === 0 ? (
+      {showingCached ? (
+        <Card>
+          <View style={{ gap: theme.spacing.xs }}>
+            <Text variant="label" color={theme.colors.warning}>Offline view</Text>
+            <Text variant="caption" color={theme.colors.textMuted}>
+              Last updated: {cachedSavedAt ? new Date(cachedSavedAt).toLocaleString() : 'unknown'}
+            </Text>
+          </View>
+        </Card>
+      ) : null}
+
+      {!loading && !showingCached && !error && shiftsQuery.data?.length === 0 ? (
         <StateView emptyMessage="No shifts this week" />
+      ) : null}
+      {!loading && showingCached && shiftsToShow.length === 0 ? (
+        <StateView emptyMessage="No cached shifts for this week" />
       ) : null}
 
       {groups.map((group) => (
