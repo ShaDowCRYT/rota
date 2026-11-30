@@ -15,7 +15,7 @@ These rules add to the root AGENTS.md. If they conflict, the root file wins.
 ## Data and state
 - All server calls go through app/src/api. Components never call fetch directly.
 - Server data uses TanStack Query only. App-only state uses Zustand.
-- Tokens are stored in expo-secure-store only.
+- Tokens are stored in expo-secure-store only. AsyncStorage is allowed ONLY inside `app/src/features/offline` for the non-sensitive TanStack Query cache. Tokens, push tokens, credentials, and any secret never go into AsyncStorage.
 
 ## Secrets
 - Anything starting with EXPO_PUBLIC_ is public. Only non-secret values (like the API URL) may use it. List every EXPO_PUBLIC_ variable in the README with a reason it is safe.
