@@ -528,7 +528,7 @@ async function main(): Promise<void> {
         staffToken,
         { token: inviteToken },
       );
-      assertCondition(acceptRes.status === 200, `Accept invite failed for ${label}`);
+      assertCondition(acceptRes.status === 201, `Accept invite failed for ${label}: ${acceptRes.status}`);
 
       // Create shift for staff
       const startsAt = new Date(Date.now() + 3_600_000).toISOString();
@@ -555,11 +555,11 @@ async function main(): Promise<void> {
       const decideRes = await apiJson(
         baseUrl,
         "POST",
-        `/teams/${teamId}/swaps/${swapRes.body.id}/decide`,
+        `/teams/${teamId}/swaps/${swapRes.body.id}/approve`,
         ownerToken,
-        { decision: "approved", assigneeId: ownerId },
+        { assigneeId: ownerId },
       );
-      assertCondition(decideRes.status === 200, `Swap approve failed for ${label}`);
+      assertCondition(decideRes.status === 200, `Swap approve failed for ${label}: ${decideRes.status}`);
 
       // Activity feed
       const feedRes = await apiJson<{ items: unknown[] }>(
@@ -594,7 +594,7 @@ async function main(): Promise<void> {
         },
         { "verif-hash": secretHash },
       );
-      assertCondition(webhookRes.status === 202, `Webhook failed for ${label}`);
+      assertCondition(webhookRes.status === 200, `Webhook failed for ${label}: ${webhookRes.status}`);
 
       const lastJob = queuedWebhooks.pop()!;
       await billingWorker.processEvent(lastJob.eventKey, lastJob.teamId);
@@ -799,6 +799,9 @@ async function main(): Promise<void> {
 }
 
 main().catch((error) => {
+  if (error instanceof Error) {
+    process.stderr.write(`shard-check error: ${error.message.replace(/postgres(?:ql)?:\/\/\S+/gi, "[REDACTED]")}\n`);
+  }
   logDatabaseError("shard-check failed", error);
   process.exit(1);
 });
