@@ -93,6 +93,30 @@ Shift, swap, and billing changes write an activity event after their database tr
 
 From the `server` folder, run `npx tsx scripts/push-check.ts --quick` or `--full`. It uses a fake Expo provider and prints quiet-hours, mute, dedupe, and invalid-token results.
 
+## Backend scaling, sharding, and caching (Phase 6)
+
+### Optional scaling environment variables
+
+- `DATABASE_READ_URL`: Optional read replica connection string (defaults to `DATABASE_URL`).
+- `SHARD_B_URL` and `SHARD_B_URL_DIRECT`: Optional second PostgreSQL database for shard 1 (pooled and direct for migrations). When unset, the server runs in single-shard mode.
+- `CACHE_ENABLED`: `true` (default) or `false` to disable Redis cache-aside reads/writes (used for before/after k6 load tests).
+
+### Creating the second shard database and running migrations
+
+1. Create a second PostgreSQL database (for example, a second Neon project/database) and copy its pooled URL to `SHARD_B_URL` and direct URL to `SHARD_B_URL_DIRECT` in `.env` (never commit `.env`).
+2. Run migrations from `server/`: `npm run migrate` (runs global + shard migrations on primary, shard-only migrations on Shard B, and idempotently backfills `team_shards`).
+
+### Running the two-database shard proof
+
+From `server/`, run:
+
+```bash
+npx tsx scripts/shard-check.ts --quick
+npx tsx scripts/shard-check.ts --full
+```
+
+If `SHARD_B_URL` is not set, the script prints a message and exits without running two-shard checks.
+
 ## How to run the app locally
 
 You need the server running first (see "How to run the server locally" above) and an Android phone with Expo Go, on the **same Wi-Fi** as your computer.
