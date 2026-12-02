@@ -291,7 +291,7 @@ async function main(): Promise<void> {
     const passwords = createPasswordService();
     const tokens = createTokenIssuer({
       secret: randomBytes(32).toString("hex"),
-      accessTtlSeconds: 900,
+      ttlSeconds: 900,
     });
     const authService = createAuthService({
       repository: createAuthRepository(db0, dbRead),
