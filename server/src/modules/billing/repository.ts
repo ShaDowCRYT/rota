@@ -9,7 +9,7 @@ import {
   teams,
 } from "../../db/schema/shard.js";
 import { invites } from "../../db/schema/global.js";
-import { getAllShards, getShardFor } from "../../db/shard.js";
+import { forEachShard, getShardFor } from "../../db/shard.js";
 import type { SqlExecutor } from "../../db/types.js";
 import type {
   BillingRepository,
@@ -78,7 +78,7 @@ export function createBillingRepository(db: Database): BillingRepository {
     },
 
     async getSubscription(teamId, executor?: SqlExecutor) {
-      const shard = executor ?? getShardFor(teamId);
+      const shard = executor ?? (await getShardFor(teamId));
       const rows = await (shard as Database)
         .select()
         .from(subscriptions)
@@ -148,7 +148,7 @@ export function createBillingRepository(db: Database): BillingRepository {
     },
 
     async listLedgerEntries(teamId) {
-      const shard = getShardFor(teamId);
+      const shard = await getShardFor(teamId);
       const rows = await shard
         .select()
         .from(ledgerEntries)
@@ -158,7 +158,7 @@ export function createBillingRepository(db: Database): BillingRepository {
     },
 
     async countSeatsUsed(teamId) {
-      const shard = getShardFor(teamId);
+      const shard = await getShardFor(teamId);
       const membershipRows = await shard
         .select({ count: sql<number>`count(*)::int` })
         .from(memberships)
@@ -181,7 +181,7 @@ export function createBillingRepository(db: Database): BillingRepository {
     },
 
     async getTeamOwnerId(teamId, executor) {
-      const shard = executor ?? getShardFor(teamId);
+      const shard = executor ?? (await getShardFor(teamId));
       const rows = await (shard as Database)
         .select({ ownerId: teams.ownerId })
         .from(teams)
@@ -201,7 +201,10 @@ export function createBillingRepository(db: Database): BillingRepository {
 
     async listSubscriptionsForMaintenance(now, limit) {
       const rows: ReturnType<typeof toSubscription>[] = [];
-      for (const shard of getAllShards()) {
+      await forEachShard(async (shard) => {
+        if (rows.length >= limit) {
+          return;
+        }
         const found = await shard
           .select()
           .from(subscriptions)
@@ -214,8 +217,7 @@ export function createBillingRepository(db: Database): BillingRepository {
           .orderBy(subscriptions.periodEnd)
           .limit(limit);
         rows.push(...found.map(toSubscription));
-        if (rows.length >= limit) break;
-      }
+      });
       return rows.slice(0, limit);
     },
   };

@@ -91,7 +91,8 @@ export function createShiftsRepository(): ShiftsRepository {
     },
 
     async find(teamId, shiftId) {
-      const result = await getShardFor(teamId).execute(sql`
+      const shard = await getShardFor(teamId);
+      const result = await shard.execute(sql`
         select ${shiftColumns}
         from shifts
         where team_id = ${teamId}::uuid and id = ${shiftId}::uuid
@@ -108,7 +109,8 @@ export function createShiftsRepository(): ShiftsRepository {
           ? sql`true`
           : sql`assignee_id = ${filter.assigneeId}::uuid`;
 
-      const result = await getShardFor(filter.teamId).execute(sql`
+      const shard = await getShardFor(filter.teamId);
+      const result = await shard.execute(sql`
         select ${shiftColumns}
         from shifts
         where team_id = ${filter.teamId}::uuid

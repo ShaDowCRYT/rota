@@ -140,7 +140,7 @@ async function main(): Promise<void> {
     const ownerId = proofId(`user:${label}`);
     const email = `${runTag}.${index}@proof.invalid`;
     const teamName = `proof-lifecycle-${label}`;
-    const shard = getShardFor(teamId);
+    const shard = await getShardFor(teamId);
 
     await db.insert(users).values({ id: ownerId, email, passwordHash: "x" });
     await db.insert(userTeams).values({ userId: ownerId, teamId });
@@ -293,7 +293,7 @@ async function main(): Promise<void> {
   log("final_statuses", statuses);
   log("ledger_types", ledgerTypes);
 
-  const shard = getShardFor(proofId(`team:${runTag}-0`));
+  const shard = await getShardFor(proofId(`team:${runTag}-0`));
   currentStep = "cleanup_activity_events";
   await shard.execute(sql`delete from activity_events where team_id in (select id from teams where name like 'proof-lifecycle-%')`);
   currentStep = "cleanup_payments";

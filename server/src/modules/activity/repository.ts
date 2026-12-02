@@ -39,7 +39,8 @@ export function createActivityRepository(): ActivityRepository {
     },
 
     async findById(teamId, eventId) {
-      const result = await getShardFor(teamId).execute(sql`
+      const shard = await getShardFor(teamId);
+      const result = await shard.execute(sql`
         select
           id::text as id,
           type,
@@ -70,7 +71,8 @@ export function createActivityRepository(): ActivityRepository {
           ? sql`true`
           : sql`(created_at, id) < (${cursorTimeText}::timestamptz, ${cursorId}::uuid)`;
 
-      const result = await getShardFor(teamId).execute(sql`
+      const shard = await getShardFor(teamId);
+      const result = await shard.execute(sql`
         select
           id::text as id,
           type,
@@ -93,7 +95,8 @@ export function createActivityRepository(): ActivityRepository {
 
     async cursorTimeIsValid(teamId, text) {
       try {
-        await getShardFor(teamId).execute(sql`select ${text}::timestamptz`);
+        const shard = await getShardFor(teamId);
+        await shard.execute(sql`select ${text}::timestamptz`);
         return true;
       } catch {
         return false;
