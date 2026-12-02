@@ -1,10 +1,14 @@
 import { and, eq } from "drizzle-orm";
 
 import type { Database } from "../../db/client.js";
+import { chooseRead } from "../../db/readRouting.js";
 import { devices } from "../../db/schema/global.js";
 import type { DeviceRepository, DeviceTokenRecord } from "./types.js";
 
-export function createDeviceRepository(database: Database): DeviceRepository {
+export function createDeviceRepository(
+  database: Database,
+  readDatabase: Database = database,
+): DeviceRepository {
   return {
     async upsert(input) {
       const [row] = await database
@@ -40,7 +44,7 @@ export function createDeviceRepository(database: Database): DeviceRepository {
     },
 
     async listTokensForUser(userId) {
-      const rows = await database
+      const rows = await chooseRead(readDatabase, database)
         .select({ id: devices.id, expoPushToken: devices.expoPushToken })
         .from(devices)
         .where(eq(devices.userId, userId));

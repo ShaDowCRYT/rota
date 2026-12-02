@@ -1,3 +1,4 @@
+import type { ReadOptions } from "../../db/readRouting.js";
 import type { SqlExecutor } from "../../db/types.js";
 
 export interface ShiftRecord {
@@ -63,8 +64,12 @@ export interface ShiftsRepository {
     input: ShiftOverlapInput,
   ): Promise<boolean>;
   create(executor: SqlExecutor, input: NewShift): Promise<ShiftRecord>;
-  find(teamId: string, shiftId: string): Promise<ShiftRecord | undefined>;
-  list(filter: ShiftListFilter): Promise<ShiftRecord[]>;
+  find(
+    teamId: string,
+    shiftId: string,
+    options?: ReadOptions,
+  ): Promise<ShiftRecord | undefined>;
+  list(filter: ShiftListFilter, options?: ReadOptions): Promise<ShiftRecord[]>;
   update(
     executor: SqlExecutor,
     teamId: string,

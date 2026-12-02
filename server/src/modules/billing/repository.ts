@@ -1,6 +1,7 @@
 import { and, eq, gt, inArray, isNull, lte, or, sql } from "drizzle-orm";
 
 import type { Database } from "../../db/client.js";
+import { chooseRead, type ReadOptions } from "../../db/readRouting.js";
 import { plans, users } from "../../db/schema/global.js";
 import {
   ledgerEntries,
@@ -9,7 +10,7 @@ import {
   teams,
 } from "../../db/schema/shard.js";
 import { invites } from "../../db/schema/global.js";
-import { forEachShard, getShardFor } from "../../db/shard.js";
+import { forEachShard, getShardFor, getShardForRead } from "../../db/shard.js";
 import type { SqlExecutor } from "../../db/types.js";
 import type {
   BillingRepository,
@@ -64,21 +65,32 @@ function toLedger(row: typeof ledgerEntries.$inferSelect): LedgerEntryRow {
   };
 }
 
-export function createBillingRepository(db: Database): BillingRepository {
+export function createBillingRepository(
+  db: Database,
+  readDb: Database = db,
+): BillingRepository {
   return {
-    async listPlans() {
-      const rows = await db.select().from(plans).orderBy(sql`${plans.priceCents} asc`);
+    async listPlans(options?: ReadOptions) {
+      const rows = await chooseRead(readDb, db, options?.consistency)
+        .select()
+        .from(plans)
+        .orderBy(sql`${plans.priceCents} asc`);
       return rows.map(toPlan);
     },
 
-    async findPlan(planId) {
-      const rows = await db.select().from(plans).where(eq(plans.id, planId)).limit(1);
+    async findPlan(planId, options?: ReadOptions) {
+      const rows = await chooseRead(readDb, db, options?.consistency)
+        .select()
+        .from(plans)
+        .where(eq(plans.id, planId))
+        .limit(1);
       const row = rows[0];
       return row === undefined ? undefined : toPlan(row);
     },
 
-    async getSubscription(teamId, executor?: SqlExecutor) {
-      const shard = executor ?? (await getShardFor(teamId));
+    async getSubscription(teamId, executor?: SqlExecutor, options?: ReadOptions) {
+      const shard =
+        executor ?? (await getShardForRead(teamId, options?.consistency));
       const rows = await (shard as Database)
         .select()
         .from(subscriptions)

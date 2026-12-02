@@ -6,8 +6,10 @@ import { logger } from "../lib/logger.js";
 import { createDb, type Database } from "./client.js";
 
 let primaryPool: Pool | undefined;
+let readPool: Pool | undefined;
 const shardPools = new Map<number, Pool>();
 const shardDatabases = new Map<number, Database>();
+let readDatabase: Database | undefined;
 
 function createPool(connectionString: string): Pool {
   const created = new Pool({
@@ -33,6 +35,30 @@ export function getPool(): Pool {
 
   primaryPool = createPool(env.DATABASE_URL);
   return primaryPool;
+}
+
+export function getReadPool(): Pool {
+  if (env.DATABASE_READ_URL === undefined) {
+    return getPool();
+  }
+  if (readPool !== undefined) {
+    return readPool;
+  }
+
+  readPool = createPool(env.DATABASE_READ_URL);
+  return readPool;
+}
+
+export function getReadDatabase(): Database {
+  if (env.DATABASE_READ_URL === undefined) {
+    return getShardDatabase(0);
+  }
+  if (readDatabase !== undefined) {
+    return readDatabase;
+  }
+
+  readDatabase = createDb(getReadPool());
+  return readDatabase;
 }
 
 export function getShardPool(shard: number): Pool {
@@ -75,12 +101,19 @@ export function getShardDatabase(shard: number): Database {
   return created;
 }
 
+export function getShardReadDatabase(shard: number): Database {
+  return shard === 0 ? getReadDatabase() : getShardDatabase(shard);
+}
+
 export async function closePool(): Promise<void> {
   const pools = [
     ...(primaryPool === undefined ? [] : [primaryPool]),
+    ...(readPool === undefined ? [] : [readPool]),
     ...shardPools.values(),
   ];
   primaryPool = undefined;
+  readPool = undefined;
+  readDatabase = undefined;
   shardPools.clear();
   shardDatabases.clear();
 
@@ -90,6 +123,7 @@ export async function closePool(): Promise<void> {
 export async function checkDatabase(): Promise<void> {
   const pools = [
     getPool(),
+    ...(env.DATABASE_READ_URL === undefined ? [] : [getReadPool()]),
     ...shardPools.values(),
   ];
   await Promise.all(pools.map((current) => current.query("SELECT 1")));

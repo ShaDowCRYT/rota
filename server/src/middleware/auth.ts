@@ -1,7 +1,11 @@
 import type { RequestHandler } from "express";
 
+import { runWithReadRouting } from "../db/readRouting.js";
+import { isRecentWrite, markWrite } from "../db/readYourWrites.js";
 import { HttpError } from "../lib/errors.js";
 import type { AuthService } from "../modules/auth/service.js";
+
+const readMethods = new Set(["GET", "HEAD", "OPTIONS"]);
 
 declare module "express-serve-static-core" {
   interface Request {
@@ -10,7 +14,7 @@ declare module "express-serve-static-core" {
 }
 
 export function requireAuth(service: AuthService): RequestHandler {
-  return async (req, _res, next) => {
+  return async (req, res, next) => {
     const header = req.header("authorization");
 
     if (header === undefined || !header.startsWith("Bearer ")) {
@@ -34,6 +38,26 @@ export function requireAuth(service: AuthService): RequestHandler {
     }
 
     req.user = user;
-    next();
+
+    const isWriteRequest = !readMethods.has(req.method);
+    if (isWriteRequest) {
+      const originalEnd = res.end.bind(res);
+      let recorded = false;
+      res.end = ((...args: unknown[]) => {
+        if (!recorded && res.statusCode < 400) {
+          recorded = true;
+          void markWrite(user.id).finally(() => {
+            (originalEnd as (...inner: unknown[]) => unknown)(...args);
+          });
+          return res;
+        }
+        return (originalEnd as (...inner: unknown[]) => unknown)(...args);
+      }) as typeof res.end;
+      runWithReadRouting(true, next);
+      return;
+    }
+
+    const forcePrimary = await isRecentWrite(user.id);
+    runWithReadRouting(forcePrimary, next);
   };
 }

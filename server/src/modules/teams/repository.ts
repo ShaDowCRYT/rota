@@ -3,12 +3,14 @@ import { randomUUID } from "node:crypto";
 import { and, desc, eq, gt, isNotNull, isNull, sql } from "drizzle-orm";
 
 import type { Database } from "../../db/client.js";
+import { chooseRead } from "../../db/readRouting.js";
 import { invites, teamShards, userTeams } from "../../db/schema/global.js";
 import { memberships, teams } from "../../db/schema/shard.js";
 import {
   getShardCount,
   getShardDatabaseForIndex,
   getShardFor,
+  getShardForRead,
   shardIndexFor,
 } from "../../db/shard.js";
 import { isUniqueViolation } from "../../lib/errors.js";
@@ -73,7 +75,10 @@ function toInviteSummary(row: InviteSummaryRow): InviteSummaryRecord {
   return { ...row, role: row.role as InviteRole };
 }
 
-export function createTeamsRepository(db: Database): TeamsRepository {
+export function createTeamsRepository(
+  db: Database,
+  readDb: Database = db,
+): TeamsRepository {
   return {
     async createTeamWithOwner(userId, name) {
       const teamId = randomUUID();
@@ -102,15 +107,15 @@ export function createTeamsRepository(db: Database): TeamsRepository {
       return { id: teamId, name };
     },
 
-    async listTeamsForUser(userId) {
-      const rows = await db
+    async listTeamsForUser(userId, options) {
+      const rows = await chooseRead(readDb, db, options?.consistency)
         .select({ teamId: userTeams.teamId })
         .from(userTeams)
         .where(eq(userTeams.userId, userId));
 
       const summaries = await Promise.all(
         rows.map(async ({ teamId }) => {
-          const shard = await getShardFor(teamId);
+          const shard = await getShardForRead(teamId, options?.consistency);
           const matches = await shard
             .select({
               id: teams.id,
@@ -136,15 +141,15 @@ export function createTeamsRepository(db: Database): TeamsRepository {
       );
     },
 
-    async countOwnedTeams(userId) {
-      const rows = await db
+    async countOwnedTeams(userId, options) {
+      const rows = await chooseRead(readDb, db, options?.consistency)
         .select({ teamId: userTeams.teamId })
         .from(userTeams)
         .where(eq(userTeams.userId, userId));
 
       const owned = await Promise.all(
         rows.map(async ({ teamId }) => {
-          const shard = await getShardFor(teamId);
+          const shard = await getShardForRead(teamId, options?.consistency);
           const matches = await shard
             .select({ role: memberships.role })
             .from(memberships)
@@ -164,8 +169,8 @@ export function createTeamsRepository(db: Database): TeamsRepository {
       return owned.filter(Boolean).length;
     },
 
-    async findTeam(teamId) {
-      const shard = await getShardFor(teamId);
+    async findTeam(teamId, options) {
+      const shard = await getShardForRead(teamId, options?.consistency);
       const rows = await shard
         .select({ id: teams.id, name: teams.name })
         .from(teams)
@@ -175,8 +180,8 @@ export function createTeamsRepository(db: Database): TeamsRepository {
       return rows[0];
     },
 
-    async findMembership(teamId, userId) {
-      const shard = await getShardFor(teamId);
+    async findMembership(teamId, userId, options) {
+      const shard = await getShardForRead(teamId, options?.consistency);
       const rows = await shard
         .select({
           teamId: memberships.teamId,
@@ -206,8 +211,8 @@ export function createTeamsRepository(db: Database): TeamsRepository {
       return rows.length > 0;
     },
 
-    async listMemberships(teamId) {
-      const shard = await getShardFor(teamId);
+    async listMemberships(teamId, options) {
+      const shard = await getShardForRead(teamId, options?.consistency);
       const rows = await shard
         .select({ userId: memberships.userId, role: memberships.role })
         .from(memberships)
@@ -314,7 +319,7 @@ export function createTeamsRepository(db: Database): TeamsRepository {
     },
 
     async listInvites(teamId) {
-      const rows = await db
+      const rows = await chooseRead(readDb, db)
         .select(inviteSummaryColumns)
         .from(invites)
         .where(eq(invites.teamId, teamId))

@@ -1,6 +1,6 @@
 import { sql } from "drizzle-orm";
 
-import { getShardFor } from "../../db/shard.js";
+import { getShardForRead } from "../../db/shard.js";
 import { toDate, toNullableDate } from "../../lib/time.js";
 import type { SqlExecutor } from "../../db/types.js";
 import type { ShiftRecord } from "../shifts/types.js";
@@ -91,7 +91,7 @@ async function hasOverlap(
 export function createSwapsRepository(): SwapsRepository {
   return {
     async findShiftForSwap(teamId, shiftId) {
-      const shard = await getShardFor(teamId);
+      const shard = await getShardForRead(teamId);
       const result = await shard.execute(sql`
         select
           id::text as id,
@@ -148,7 +148,7 @@ export function createSwapsRepository(): SwapsRepository {
     },
 
     async find(teamId, requestId) {
-      const shard = await getShardFor(teamId);
+      const shard = await getShardForRead(teamId);
       const result = await shard.execute(sql`
         select ${swapColumns}
         from swap_requests
@@ -169,7 +169,7 @@ export function createSwapsRepository(): SwapsRepository {
         ? sql`true`
         : sql`(requester_id = ${filter.viewerId}::uuid or target_id = ${filter.viewerId}::uuid)`;
 
-      const shard = await getShardFor(filter.teamId);
+      const shard = await getShardForRead(filter.teamId);
       const result = await shard.execute(sql`
         select ${swapColumns}
         from swap_requests

@@ -1,6 +1,7 @@
 import { and, eq, gt, isNull, or, sql } from "drizzle-orm";
 
 import type { Database } from "../../db/client.js";
+import { chooseRead } from "../../db/readRouting.js";
 import { refreshTokens, users } from "../../db/schema/global.js";
 import { isUniqueViolation } from "../../lib/errors.js";
 import {
@@ -33,11 +34,16 @@ const refreshTokenColumns = {
 
 export function createAuthRepository(
   db: Database,
+  readDb: Database = db,
   client: DbClient = db,
 ): AuthRepository {
+  function reader(): DbClient {
+    return client === db ? chooseRead(readDb, db) : client;
+  }
+
   return {
     async findByEmail(email) {
-      const rows = await client
+      const rows = await reader()
         .select(columns)
         .from(users)
         .where(eq(users.email, email))
@@ -47,7 +53,7 @@ export function createAuthRepository(
     },
 
     async findById(id) {
-      const rows = await client
+      const rows = await reader()
         .select(columns)
         .from(users)
         .where(eq(users.id, id))
@@ -57,7 +63,7 @@ export function createAuthRepository(
     },
 
     async findByGoogleSub(googleSub) {
-      const rows = await client
+      const rows = await reader()
         .select(columns)
         .from(users)
         .where(eq(users.googleSub, googleSub))
@@ -164,7 +170,7 @@ export function createAuthRepository(
     },
 
     async findRefreshTokenByHash(tokenHash) {
-      const rows = await client
+      const rows = await reader()
         .select(refreshTokenColumns)
         .from(refreshTokens)
         .where(eq(refreshTokens.tokenHash, tokenHash))
@@ -222,7 +228,7 @@ export function createAuthRepository(
     },
 
     withTransaction(work) {
-      return db.transaction((tx) => work(createAuthRepository(db, tx)));
+      return db.transaction((tx) => work(createAuthRepository(db, readDb, tx)));
     },
   };
 }

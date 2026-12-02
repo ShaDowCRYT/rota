@@ -1,6 +1,7 @@
 import { eq, sql } from "drizzle-orm";
 
 import type { Database } from "../../db/client.js";
+import { chooseRead } from "../../db/readRouting.js";
 import { settings } from "../../db/schema/global.js";
 import type {
   NotificationTypes,
@@ -42,9 +43,12 @@ function toRecord(row: {
   };
 }
 
-export function createSettingsRepository(database: Database): SettingsRepository {
+export function createSettingsRepository(
+  database: Database,
+  readDatabase: Database = database,
+): SettingsRepository {
   async function find(userId: string): Promise<SettingsRecord | undefined> {
-    const [row] = await database
+    const [row] = await chooseRead(readDatabase, database)
       .select()
       .from(settings)
       .where(eq(settings.userId, userId))

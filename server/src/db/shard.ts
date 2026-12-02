@@ -1,9 +1,12 @@
 import type { Database } from "./client.js";
+import { type ReadConsistency, shouldUsePrimary } from "./readRouting.js";
 import type { ShardDirectory } from "./shardDirectory.js";
+
+export type DatabaseMode = "read" | "write";
 
 export interface DirectoryShardConfiguration {
   shardCount: number;
-  getDatabase: (shard: number) => Database;
+  getDatabase: (shard: number, mode: DatabaseMode) => Database;
   directory?: ShardDirectory;
 }
 
@@ -17,7 +20,7 @@ function isDirectoryConfiguration(
 
 interface ActiveShardConfiguration {
   shardCount: number;
-  getDatabase: (shard: number) => Database;
+  getDatabase: (shard: number, mode: DatabaseMode) => Database;
   directory?: ShardDirectory;
   staticDatabases?: readonly Database[];
 }
@@ -86,22 +89,36 @@ export function getShardCount(): number {
   return activeConfiguration().shardCount;
 }
 
-export function getShardDatabaseForIndex(shard: number): Database {
+export function getShardDatabaseForIndex(
+  shard: number,
+  mode: DatabaseMode = "write",
+): Database {
   const configuration = activeConfiguration();
   if (!Number.isInteger(shard) || shard < 0 || shard >= configuration.shardCount) {
     throw new Error("shard database not found");
   }
-  return configuration.getDatabase(shard);
+  return configuration.getDatabase(shard, mode);
 }
 
-export async function getShardFor(teamId: string): Promise<Database> {
+async function shardFor(teamId: string, mode: DatabaseMode): Promise<Database> {
   const configuration = activeConfiguration();
   const shard =
     configuration.directory === undefined
       ? shardIndexFor(teamId, configuration.shardCount)
       : await configuration.directory.resolve(teamId);
 
-  return configuration.getDatabase(shard);
+  return configuration.getDatabase(shard, mode);
+}
+
+export function getShardFor(teamId: string): Promise<Database> {
+  return shardFor(teamId, "write");
+}
+
+export function getShardForRead(
+  teamId: string,
+  consistency?: ReadConsistency,
+): Promise<Database> {
+  return shardFor(teamId, shouldUsePrimary(consistency) ? "write" : "read");
 }
 
 export async function forEachShard(
@@ -109,7 +126,7 @@ export async function forEachShard(
 ): Promise<void> {
   const configuration = activeConfiguration();
   for (let shard = 0; shard < configuration.shardCount; shard += 1) {
-    await callback(configuration.getDatabase(shard), shard);
+    await callback(configuration.getDatabase(shard, "write"), shard);
   }
 }
 
@@ -120,6 +137,6 @@ export function getAllShards(): readonly Database[] {
   }
 
   return Array.from({ length: configuration.shardCount }, (_, shard) =>
-    configuration.getDatabase(shard),
+    configuration.getDatabase(shard, "write"),
   );
 }
