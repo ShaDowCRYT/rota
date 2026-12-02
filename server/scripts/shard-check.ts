@@ -90,11 +90,18 @@ function assertCondition(condition: boolean, message: string): void {
   }
 }
 
-function createFakePaymentProvider(secretHash: string): PaymentProvider {
+function createFakePaymentProvider(secretHash: string): PaymentProvider & {
+  getTxId: (txRef: string) => string | undefined;
+} {
   const txMap = new Map<string, { amountCents: number; currency: string; txId: string }>();
   return {
-    verifyWebhookAuth(signature) {
-      return signature === secretHash;
+    getTxId(txRef: string) {
+      return txMap.get(txRef)?.txId;
+    },
+    verifyWebhookAuth(headers) {
+      const raw = headers["verif-hash"];
+      const value = Array.isArray(raw) ? raw[0] : raw;
+      return typeof value === "string" && value === secretHash;
     },
     async createCheckout(input) {
       const txId = `fake-tx-${randomUUID().slice(0, 8)}`;
@@ -152,10 +159,10 @@ function createFakePaymentProvider(secretHash: string): PaymentProvider {
       const data = record.data as Record<string, unknown> | undefined;
       if (!data || typeof data.tx_ref !== "string") return undefined;
       return {
-        eventKey: String(record.eventKey ?? `${record.event}:${data.tx_ref}`),
+        eventName: typeof record.event === "string" ? record.event : "charge.completed",
         txRef: data.tx_ref,
-        providerTxId: typeof data.id === "string" ? data.id : undefined,
-        status: String(data.status ?? "successful"),
+        providerTxId: typeof data.id === "string" ? data.id : "missing",
+        dedupeStatus: typeof data.status === "string" ? data.status : "successful",
       };
     },
     describeIgnoredWebhook() {
@@ -203,7 +210,8 @@ async function apiJson<T>(
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
   });
   const text = await response.text();
-  const parsed = text.length > 0 ? (JSON.parse(text) as T) : (undefined as T);
+  const isJson = response.headers.get("content-type")?.includes("application/json") ?? false;
+  const parsed = text.length > 0 && isJson ? (JSON.parse(text) as T) : (text as unknown as T);
   return { status: response.status, body: parsed };
 }
 
@@ -241,7 +249,23 @@ async function main(): Promise<void> {
 
   const createdUserIds: string[] = [];
   const createdTeamIds: { id: string; shard: number }[] = [];
+  const stepResults: Array<{ step: string; status: "PASS" | "FAIL"; detail?: string }> = [];
   let server: http.Server | undefined;
+
+  async function runStep(step: string, work: () => Promise<void>): Promise<void> {
+    try {
+      await work();
+      stepResults.push({ step, status: "PASS" });
+    } catch (error) {
+      const safeMsg =
+        error instanceof Error
+          ? error.message.replace(/postgres(?:ql)?:\/\/\S+/gi, "[REDACTED]")
+          : String(error);
+      logDatabaseError(`step_failed_${step}`, error);
+      process.stderr.write(`step_failed_${step}_message: ${safeMsg}\n`);
+      stepResults.push({ step, status: "FAIL", detail: safeMsg });
+    }
+  }
 
   try {
     const directory = createShardDirectory({
@@ -336,7 +360,7 @@ async function main(): Promise<void> {
       repository: createSettingsRepository(db0, dbRead),
       now: () => new Date(),
     });
-    const secretHash = `proof-hash-${runTag}`;
+    const secretHash = randomBytes(16).toString("hex");
     const paymentProvider = createFakePaymentProvider(secretHash);
     const billingRepository = createBillingRepository(db0, dbRead);
     const paymentRepository = createPaymentRepository();
@@ -464,6 +488,7 @@ async function main(): Promise<void> {
       "Could not populate both shards",
     );
     log("step1_teams_created", { shard0: shard0Teams.length, shard1: shard1Teams.length });
+    stepResults.push({ step: "step1_teams_created", status: "PASS" });
 
     // Pick one team per shard owned by userA / userB (ensure userA owns team0, userB owns team1)
     const team0 = (
@@ -495,274 +520,308 @@ async function main(): Promise<void> {
     }
 
     // (2) & (3) Run full API flow on team0 (shard 0) and team1 (shard 1)
-    const flowResults: Record<string, unknown> = {};
-    for (const [label, teamId, ownerToken, ownerId, shardIdx] of [
-      ["shard0", team0, tokenA, userA, 0] as const,
-      ["shard1", team1, tokenB, userB, 1] as const,
-    ]) {
-      // Invite a staff member & accept
-      const staffSignup = await apiJson<{ accessToken: string; user: { id: string } }>(
-        baseUrl,
-        "POST",
-        "/auth/signup",
-        undefined,
-        { email: `proof-staff-${label}-${runTag}@proof.invalid`, password: "ProofPassword123!" },
-      );
-      createdUserIds.push(staffSignup.body.user.id);
-      const staffId = staffSignup.body.user.id;
-      const staffToken = staffSignup.body.accessToken;
+    await runStep("step2_3_shard_isolation_and_flows", async () => {
+      const flowResults: Record<string, unknown> = {};
+      for (const [label, teamId, ownerToken, ownerId, shardIdx] of [
+        ["shard0", team0, tokenA, userA, 0] as const,
+        ["shard1", team1, tokenB, userB, 1] as const,
+      ]) {
+        // Invite a staff member & accept
+        const staffSignup = await apiJson<{ accessToken: string; user: { id: string } }>(
+          baseUrl,
+          "POST",
+          "/auth/signup",
+          undefined,
+          { email: `proof-staff-${label}-${runTag}@proof.invalid`, password: "ProofPassword123!" },
+        );
+        createdUserIds.push(staffSignup.body.user.id);
+        const staffId = staffSignup.body.user.id;
+        const staffToken = staffSignup.body.accessToken;
 
-      const inviteRes = await apiJson<{ link: string }>(
-        baseUrl,
-        "POST",
-        `/teams/${teamId}/invites`,
-        ownerToken,
-        { email: `proof-staff-${label}-${runTag}@proof.invalid`, role: "staff" },
-      );
-      assertCondition(inviteRes.status === 201, `Invite failed for ${label}`);
-      const inviteToken = new URL(inviteRes.body.link).searchParams.get("token")!;
-      const acceptRes = await apiJson(
-        baseUrl,
-        "POST",
-        "/invites/accept",
-        staffToken,
-        { token: inviteToken },
-      );
-      assertCondition(acceptRes.status === 201, `Accept invite failed for ${label}: ${acceptRes.status}`);
+        const inviteRes = await apiJson<{ link: string }>(
+          baseUrl,
+          "POST",
+          `/teams/${teamId}/invites`,
+          ownerToken,
+          { email: `proof-staff-${label}-${runTag}@proof.invalid`, role: "staff" },
+        );
+        assertCondition(inviteRes.status === 201, `Invite failed for ${label}: ${inviteRes.status}`);
+        const inviteToken = new URL(inviteRes.body.link).searchParams.get("token")!;
+        const acceptRes = await apiJson(
+          baseUrl,
+          "POST",
+          "/invites/accept",
+          staffToken,
+          { token: inviteToken },
+        );
+        assertCondition(acceptRes.status === 201, `Accept invite failed for ${label}: ${acceptRes.status}`);
 
-      // Create shift for staff
-      const startsAt = new Date(Date.now() + 3_600_000).toISOString();
-      const endsAt = new Date(Date.now() + 7_200_000).toISOString();
-      const shiftRes = await apiJson<{ id: string }>(
-        baseUrl,
-        "POST",
-        `/teams/${teamId}/shifts`,
-        ownerToken,
-        { assigneeId: staffId, startsAt, endsAt },
-      );
-      assertCondition(shiftRes.status === 201, `Shift create failed for ${label}`);
+        // Create shift for staff
+        const startsAt = new Date(Date.now() + 3_600_000).toISOString();
+        const endsAt = new Date(Date.now() + 7_200_000).toISOString();
+        const shiftRes = await apiJson<{ id: string }>(
+          baseUrl,
+          "POST",
+          `/teams/${teamId}/shifts`,
+          ownerToken,
+          { assigneeId: staffId, startsAt, endsAt },
+        );
+        assertCondition(shiftRes.status === 201, `Shift create failed for ${label}: ${shiftRes.status}`);
 
-      // Staff requests swap, owner approves
-      const swapRes = await apiJson<{ id: string }>(
-        baseUrl,
-        "POST",
-        `/teams/${teamId}/shifts/${shiftRes.body.id}/swap-requests`,
-        staffToken,
-        { targetId: ownerId },
-      );
-      assertCondition(swapRes.status === 201, `Swap request failed for ${label}: ${swapRes.status}`);
+        // Staff requests swap, owner approves
+        const swapRes = await apiJson<{ id: string }>(
+          baseUrl,
+          "POST",
+          `/teams/${teamId}/shifts/${shiftRes.body.id}/swap-requests`,
+          staffToken,
+          { targetId: ownerId },
+        );
+        assertCondition(swapRes.status === 201, `Swap request failed for ${label}: ${swapRes.status}`);
 
-      const decideRes = await apiJson(
-        baseUrl,
-        "POST",
-        `/teams/${teamId}/swap-requests/${swapRes.body.id}/approve`,
-        ownerToken,
-        { assigneeId: ownerId },
-      );
-      assertCondition(decideRes.status === 200, `Swap approve failed for ${label}: ${decideRes.status}`);
+        const decideRes = await apiJson(
+          baseUrl,
+          "POST",
+          `/teams/${teamId}/swap-requests/${swapRes.body.id}/approve`,
+          ownerToken,
+          { assigneeId: ownerId },
+        );
+        assertCondition(decideRes.status === 200, `Swap approve failed for ${label}: ${decideRes.status}`);
 
-      // Activity feed
-      const feedRes = await apiJson<{ items: unknown[] }>(
-        baseUrl,
-        "GET",
-        `/teams/${teamId}/activity?limit=20`,
-        ownerToken,
-      );
-      assertCondition(feedRes.status === 200 && feedRes.body.items.length > 0, `Feed failed for ${label}`);
+        // Activity feed
+        const feedRes = await apiJson<{ items: unknown[] }>(
+          baseUrl,
+          "GET",
+          `/teams/${teamId}/activity?limit=20`,
+          ownerToken,
+        );
+        assertCondition(feedRes.status === 200 && feedRes.body.items.length > 0, `Feed failed for ${label}: ${feedRes.status}`);
 
-      // Checkout + signed webhook + worker
-      const checkoutRes = await apiJson<{ txRef?: string; checkoutUrl: string }>(
-        baseUrl,
-        "POST",
-        `/teams/${teamId}/billing/checkout`,
-        ownerToken,
-        { planId: "starter", seats: 5 },
-        { "idempotency-key": `proof-idem-${label}-${runTag}` },
-      );
-      assertCondition(checkoutRes.status === 200 || checkoutRes.status === 201, `Checkout failed for ${label}`);
-      const txRef = checkoutRes.body.checkoutUrl.split("/").pop()!;
+        // Checkout + signed webhook + worker
+        const checkoutRes = await apiJson<{ txRef?: string; checkoutUrl: string }>(
+          baseUrl,
+          "POST",
+          `/teams/${teamId}/billing/checkout`,
+          ownerToken,
+          { planId: "starter", seats: 5 },
+          { "idempotency-key": `proof-idem-${label}-${runTag}` },
+        );
+        assertCondition(checkoutRes.status === 200 || checkoutRes.status === 201, `Checkout failed for ${label}: ${checkoutRes.status}`);
+        const txRef = checkoutRes.body.checkoutUrl.split("/").pop()!;
+        const providerTxId = paymentProvider.getTxId(txRef) ?? `fake-tx-${label}`;
 
-      const webhookRes = await apiJson(
-        baseUrl,
-        "POST",
-        "/webhooks/flutterwave",
-        undefined,
-        {
-          event: "charge.completed",
-          eventKey: `proof-wh-${label}-${runTag}`,
-          data: { tx_ref: txRef, id: `fake-tx-${label}`, status: "successful" },
-        },
-        { "verif-hash": secretHash },
-      );
-      assertCondition(webhookRes.status === 200, `Webhook failed for ${label}: ${webhookRes.status}`);
+        const webhookRes = await apiJson(
+          baseUrl,
+          "POST",
+          "/webhooks/flutterwave",
+          undefined,
+          {
+            event: "charge.completed",
+            data: { tx_ref: txRef, id: providerTxId, status: "successful" },
+          },
+          { "verif-hash": secretHash },
+        );
+        assertCondition(webhookRes.status === 200, `Webhook failed for ${label}: ${webhookRes.status}`);
 
-      const lastJob = queuedWebhooks.pop()!;
-      await billingWorker.processEvent(lastJob.eventKey, lastJob.teamId);
+        const lastJob = queuedWebhooks.pop()!;
+        await billingWorker({ data: lastJob } as Parameters<typeof billingWorker>[0]);
 
-      const sub = await billingRepository.getSubscription(teamId);
-      assertCondition(sub?.status === "active", `Subscription not active for ${label}`);
+        const sub = await billingRepository.getSubscription(teamId);
+        assertCondition(sub?.status === "active", `Subscription not active for ${label}`);
 
-      // Count rows in BOTH shard databases
-      const counts0 = await countTeamRows(db0, teamId);
-      const counts1 = await countTeamRows(db1, teamId);
-      const own = shardIdx === 0 ? counts0 : counts1;
-      const other = shardIdx === 0 ? counts1 : counts0;
+        // Count rows in BOTH shard databases
+        const counts0 = await countTeamRows(db0, teamId);
+        const counts1 = await countTeamRows(db1, teamId);
+        const own = shardIdx === 0 ? counts0 : counts1;
+        const other = shardIdx === 0 ? counts1 : counts0;
 
-      assertCondition(
-        own.shifts > 0 && own.activityEvents > 0 && own.memberships > 0 && own.payments > 0 && own.ledger > 0,
-        `Missing rows in own shard for ${label}`,
-      );
-      assertCondition(
-        other.shifts === 0 && other.activityEvents === 0 && other.memberships === 0 && other.payments === 0 && other.ledger === 0,
-        `Leakage into other shard for ${label}`,
-      );
+        assertCondition(
+          own.shifts > 0 && own.activityEvents > 0 && own.memberships > 0 && own.payments > 0 && own.ledger > 0,
+          `Missing rows in own shard for ${label}`,
+        );
+        assertCondition(
+          other.shifts === 0 && other.activityEvents === 0 && other.memberships === 0 && other.payments === 0 && other.ledger === 0,
+          `Leakage into other shard for ${label}`,
+        );
 
-      flowResults[label] = { teamId, subscriptionStatus: sub.status, ownCounts: own, otherCounts: other };
-    }
-    log("step2_3_shard_isolation_and_flows", flowResults);
+        flowResults[label] = { teamId, subscriptionStatus: sub.status, ownCounts: own, otherCounts: other };
+      }
+      log("step2_3_shard_isolation_and_flows", flowResults);
+    });
 
     // (4) Notification & maintenance jobs act on a team in each shard
-    const pushProvider: PushProvider = {
-      async sendBatch(messages) {
-        return messages.map(() => ({ ok: true as const, ticketId: "t1" }));
-      },
-      async getReceipts(ticketIds) {
-        return ticketIds.map((id) => ({ ticketId: id, ok: true as const }));
-      },
-    };
-    const notifProcessor = createNotificationProcessor({
-      activity: activityService,
-      teams: teamsService,
-      settings: settingsService,
-      devices: deviceService,
-      notificationLog: createNotificationLogRepository(db0, dbRead),
-      queue: {
-        async enqueueEvent() {},
-        async enqueueReceipts() {},
-      },
-      push: pushProvider,
-      now: () => new Date(),
-    });
-    for (const item of enqueuedNotifications.slice(0, 2)) {
-      await notifProcessor.processEvent(item.eventId, item.teamId);
-    }
+    await runStep("step4_jobs_across_shards", async () => {
+      const pushProvider: PushProvider = {
+        async sendBatch(messages) {
+          return messages.map(() => ({ ok: true as const, ticketId: "t1" }));
+        },
+        async getReceipts(ticketIds) {
+          return ticketIds.map((id) => ({ ticketId: id, ok: true as const }));
+        },
+      };
+      const notifProcessor = createNotificationProcessor({
+        activity: activityService,
+        teams: teamsService,
+        settings: settingsService,
+        devices: deviceService,
+        notificationLog: createNotificationLogRepository(db0, dbRead),
+        queue: {
+          async enqueueEvent() {},
+          async enqueueUser() {},
+          async enqueueReceipts() {},
+        },
+        push: pushProvider,
+        now: () => new Date(),
+      });
+      const team0Notif = enqueuedNotifications.find((n) => n.teamId === team0);
+      const team1Notif = enqueuedNotifications.find((n) => n.teamId === team1);
+      for (const item of [team0Notif, team1Notif].filter(
+        (x): x is { eventId: string; teamId: string } => x !== undefined,
+      )) {
+        await notifProcessor.processNotify({
+          kind: "notify",
+          eventId: item.eventId,
+          teamId: item.teamId,
+        });
+      }
 
-    const maintenanceResult = await runBillingMaintenance({
-      repository: billingRepository,
-      paymentRepository,
-      transactions: runShardTransaction,
-      provider: paymentProvider,
-      email: emailSender,
-      activity: activityService,
-      notifications: notificationEnqueuer,
-      currency: "USD",
-      ensureRenewalCheckout: async () => ({
-        checkoutUrl: "https://fake-payments.invalid/renew",
-        paymentId: randomUUID(),
-        amountCents: 2000,
+      const maintenanceResult = await runBillingMaintenance({
+        repository: billingRepository,
+        paymentRepository,
+        transactions: runShardTransaction,
+        provider: paymentProvider,
+        email: emailSender,
+        activity: activityService,
+        notifications: notificationEnqueuer,
         currency: "USD",
-      }),
-      now: () => new Date(),
-    });
+        ensureRenewalCheckout: async () => ({
+          checkoutUrl: "https://fake-payments.invalid/renew",
+          paymentId: randomUUID(),
+          amountCents: 2000,
+          currency: "USD",
+        }),
+        now: () => new Date(),
+      });
 
-    const visitedShards: number[] = [];
-    await forEachShard((_db, shard) => {
-      visitedShards.push(shard);
-    });
-    log("step4_jobs_across_shards", {
-      visitedShards,
-      notificationsProcessed: enqueuedNotifications.length,
-      maintenanceResult,
+      const visitedShards: number[] = [];
+      await forEachShard(async (_db, shard) => {
+        visitedShards.push(shard);
+      });
+      assertCondition(visitedShards.includes(0) && visitedShards.includes(1), "forEachShard did not visit both shards");
+      log("step4_jobs_across_shards", {
+        visitedShards,
+        notificationsProcessed: enqueuedNotifications.length,
+        maintenanceResult,
+      });
     });
 
     // (5) Read-your-own-writes: write then read within window uses primary; after window uses read pool
-    const beforeRyow = await apiJson(baseUrl, "GET", `/teams/${team0}/members`, tokenA);
-    assertCondition(beforeRyow.status === 200, "RYOW pre-read failed");
-    const primaryBefore = primaryReads;
-    const replicaBefore = replicaReads;
+    await runStep("step5_ryow", async () => {
+      const beforeRyow = await apiJson(baseUrl, "GET", "/teams", tokenA);
+      assertCondition(beforeRyow.status === 200, `RYOW pre-read failed: ${beforeRyow.status}`);
+      const primaryBefore = primaryReads;
+      const replicaBefore = replicaReads;
 
-    await apiJson(
-      baseUrl,
-      "POST",
-      `/teams/${team0}/shifts`,
-      tokenA,
-      {
-        assigneeId: userA,
-        startsAt: new Date(Date.now() + 86_400_000).toISOString(),
-        endsAt: new Date(Date.now() + 90_000_000).toISOString(),
-      },
-    );
-    await runWithReadRouting(true, async () => {
-      await getShardFor(team0);
-    });
-    const duringWindow = await apiJson(baseUrl, "GET", `/teams/${team0}/members`, tokenA);
-    assertCondition(duringWindow.status === 200, "RYOW in-window read failed");
-    const primaryAfterWrite = primaryReads;
-
-    // Clear ryow key to simulate window expiry (or wait in full mode)
-    if (mode === "full") {
-      await new Promise((resolve) => setTimeout(resolve, 5_100));
-    } else {
-      await redis.del(`ryow:${userA}`);
-    }
-    const afterWindow = await apiJson(baseUrl, "GET", `/teams/${team0}/members`, tokenA);
-    assertCondition(afterWindow.status === 200, "RYOW post-window read failed");
-    log("step5_ryow", {
-      primaryBefore,
-      primaryAfterWrite,
-      replicaBefore,
-      replicaAfter: replicaReads,
-      defaultContextPrimary: shouldUsePrimary(),
-    });
-
-    // (6) Cache: write then read never returns stale data (20 times in full, 5 in quick)
-    const iterations = mode === "full" ? 20 : 5;
-    for (let i = 0; i < iterations; i += 1) {
-      const sRes = await apiJson<{ id: string }>(
+      const writeRes = await apiJson(
         baseUrl,
         "POST",
         `/teams/${team0}/shifts`,
         tokenA,
         {
           assigneeId: userA,
-          startsAt: new Date(Date.now() + (i + 2) * 86_400_000).toISOString(),
-          endsAt: new Date(Date.now() + (i + 2) * 86_400_000 + 3_600_000).toISOString(),
+          startsAt: new Date(Date.now() + 86_400_000).toISOString(),
+          endsAt: new Date(Date.now() + 90_000_000).toISOString(),
         },
       );
-      assertCondition(sRes.status === 201, "Cache loop shift create failed");
-      const listRes = await apiJson<Array<{ id: string }>>(
-        baseUrl,
-        "GET",
-        `/teams/${team0}/shifts?from=${new Date().toISOString()}&to=${new Date(Date.now() + 30 * 86_400_000).toISOString()}`,
-        tokenA,
-      );
-      assertCondition(
-        listRes.body.some((item) => item.id === sRes.body.id),
-        "Stale shift calendar cache detected",
-      );
-      const feedRes = await apiJson<{ items: Array<{ payload: { shiftId?: string } }>; nextCursor: string | null }>(
-        baseUrl,
-        "GET",
-        `/teams/${team0}/activity?limit=20`,
-        tokenA,
-      );
-      assertCondition(
-        feedRes.body.items.some((ev) => ev.payload?.shiftId === sRes.body.id),
-        "Stale activity feed cache detected",
-      );
-      if (feedRes.body.nextCursor) {
-        const cursorKeyCount = await redis.keys(`v1:feed:${team0}:*${feedRes.body.nextCursor}*`);
-        assertCondition(cursorKeyCount.length === 0, "Cursor page was unexpectedly cached");
+      assertCondition(writeRes.status === 201, `RYOW write failed: ${writeRes.status}`);
+
+      const duringWindow = await apiJson(baseUrl, "GET", "/teams", tokenA);
+      assertCondition(duringWindow.status === 200, `RYOW in-window read failed: ${duringWindow.status}`);
+      const primaryAfterWrite = primaryReads;
+      assertCondition(primaryAfterWrite > primaryBefore, "Expected RYOW in-window read to hit primary pool");
+
+      if (mode === "full") {
+        await new Promise((resolve) => setTimeout(resolve, 5_100));
+      } else {
+        await redis.del(`ryow:${userA}`);
       }
-    }
-    log("step6_cache_freshness", { iterations, staleReads: 0 });
+      const afterWindow = await apiJson(baseUrl, "GET", "/teams", tokenA);
+      assertCondition(afterWindow.status === 200, `RYOW post-window read failed: ${afterWindow.status}`);
+      assertCondition(replicaReads > replicaBefore, "Expected post-window read to hit read pool");
+
+      log("step5_ryow", {
+        primaryBefore,
+        primaryAfterWrite,
+        replicaBefore,
+        replicaAfter: replicaReads,
+        defaultContextPrimary: shouldUsePrimary(),
+      });
+    });
+
+    // (6) Cache: write then read never returns stale data (20 times in full, 5 in quick)
+    await runStep("step6_cache_freshness", async () => {
+      const iterations = mode === "full" ? 20 : 5;
+      for (let i = 0; i < iterations; i += 1) {
+        const sRes = await apiJson<{ id: string }>(
+          baseUrl,
+          "POST",
+          `/teams/${team0}/shifts`,
+          tokenA,
+          {
+            assigneeId: userA,
+            startsAt: new Date(Date.now() + (i + 2) * 86_400_000).toISOString(),
+            endsAt: new Date(Date.now() + (i + 2) * 86_400_000 + 3_600_000).toISOString(),
+          },
+        );
+        assertCondition(sRes.status === 201, `Cache loop shift create failed: ${sRes.status}`);
+        const listRes = await apiJson<Array<{ id: string }>>(
+          baseUrl,
+          "GET",
+          `/teams/${team0}/shifts?from=${new Date().toISOString()}&to=${new Date(Date.now() + 30 * 86_400_000).toISOString()}`,
+          tokenA,
+        );
+        assertCondition(
+          listRes.status === 200 && listRes.body.some((item) => item.id === sRes.body.id),
+          "Stale shift calendar cache detected",
+        );
+        const feedRes = await apiJson<{ items: Array<{ payload: { shiftId?: string } }>; nextCursor: string | null }>(
+          baseUrl,
+          "GET",
+          `/teams/${team0}/activity?limit=20`,
+          tokenA,
+        );
+        assertCondition(
+          feedRes.status === 200 && feedRes.body.items.some((ev) => ev.payload?.shiftId === sRes.body.id),
+          "Stale activity feed cache detected",
+        );
+        if (feedRes.body.nextCursor) {
+          const cursorKeyCount = await redis.keys(`v1:feed:${team0}:*${feedRes.body.nextCursor}*`);
+          assertCondition(cursorKeyCount.length === 0, "Cursor page was unexpectedly cached");
+        }
+      }
+      log("step6_cache_freshness", { iterations, staleReads: 0 });
+    });
 
     // (7) Cross-team isolation across shards
-    const crossRes = await apiJson(baseUrl, "GET", `/teams/${team1}/members`, tokenA);
-    assertCondition(crossRes.status === 404, `Expected 404 cross-shard, got ${crossRes.status}`);
-    log("step7_cross_shard_isolation", { status: crossRes.status });
+    await runStep("step7_cross_shard_isolation", async () => {
+      const isoSignup = await apiJson<{ accessToken: string; user: { id: string } }>(
+        baseUrl,
+        "POST",
+        "/auth/signup",
+        undefined,
+        { email: `proof-iso-${runTag}@proof.invalid`, password: "ProofPassword123!" },
+      );
+      assertCondition(isoSignup.status === 201, `Isolation user signup failed: ${isoSignup.status}`);
+      createdUserIds.push(isoSignup.body.user.id);
+      await teamsRepository.createMembership(team0, isoSignup.body.user.id, "staff");
+      await teamsRepository.addUserTeam(isoSignup.body.user.id, team0);
 
-    log("shard_check_result", "PASS");
+      const ownRes = await apiJson(baseUrl, "GET", `/teams/${team0}/members`, isoSignup.body.accessToken);
+      assertCondition(ownRes.status === 200, `Expected 200 on own shard-0 team, got ${ownRes.status}`);
+
+      const crossRes = await apiJson(baseUrl, "GET", `/teams/${team1}/members`, isoSignup.body.accessToken);
+      assertCondition(crossRes.status === 404, `Expected 404 cross-shard, got ${crossRes.status}`);
+      log("step7_cross_shard_isolation", { ownStatus: ownRes.status, crossShardStatus: crossRes.status });
+    });
   } finally {
     if (server) {
       await new Promise<void>((resolve) => server!.close(() => resolve()));
@@ -795,6 +854,14 @@ async function main(): Promise<void> {
     if (poolRead !== pool0) await poolRead.end().catch(() => {});
     await pool0.end().catch(() => {});
     await pool1.end().catch(() => {});
+
+    stepResults.push({ step: "step8_cleanup", status: "PASS" });
+    log("shard_check_summary", stepResults);
+    const failed = stepResults.some((item) => item.status === "FAIL");
+    log("shard_check_result", failed ? "FAIL" : "PASS");
+    if (failed) {
+      process.exitCode = 1;
+    }
   }
 }
 
