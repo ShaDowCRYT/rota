@@ -546,16 +546,16 @@ async function main(): Promise<void> {
       const swapRes = await apiJson<{ id: string }>(
         baseUrl,
         "POST",
-        `/teams/${teamId}/swaps`,
+        `/teams/${teamId}/shifts/${shiftRes.body.id}/swap-requests`,
         staffToken,
-        { shiftId: shiftRes.body.id, targetId: ownerId },
+        { targetId: ownerId },
       );
-      assertCondition(swapRes.status === 201, `Swap request failed for ${label}`);
+      assertCondition(swapRes.status === 201, `Swap request failed for ${label}: ${swapRes.status}`);
 
       const decideRes = await apiJson(
         baseUrl,
         "POST",
-        `/teams/${teamId}/swaps/${swapRes.body.id}/approve`,
+        `/teams/${teamId}/swap-requests/${swapRes.body.id}/approve`,
         ownerToken,
         { assigneeId: ownerId },
       );
@@ -576,7 +576,7 @@ async function main(): Promise<void> {
         "POST",
         `/teams/${teamId}/billing/checkout`,
         ownerToken,
-        { planId: "starter" },
+        { planId: "starter", seats: 5 },
         { "idempotency-key": `proof-idem-${label}-${runTag}` },
       );
       assertCondition(checkoutRes.status === 200 || checkoutRes.status === 201, `Checkout failed for ${label}`);
