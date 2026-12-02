@@ -104,7 +104,7 @@ From the `server` folder, run `npx tsx scripts/push-check.ts --quick` or `--full
 ### Creating the second shard database and running migrations
 
 1. Create a second PostgreSQL database (for example, a second Neon project/database) and copy its pooled URL to `SHARD_B_URL` and direct URL to `SHARD_B_URL_DIRECT` in `.env` (never commit `.env`).
-2. Run migrations from `server/`: `npm run migrate` (runs global + shard migrations on primary, shard-only migrations on Shard B, and idempotently backfills `team_shards`).
+2. Run migrations from `server/`: `npm run db:migrate` (runs global + shard migrations on primary, shard-only migrations on Shard B, and idempotently backfills `team_shards`).
 
 ### Running the two-database shard proof
 

@@ -378,7 +378,15 @@ async function main(): Promise<void> {
     };
 
     const app = createApp({
+      checkDatabase: async () => {
+        await db0.execute(sql`select 1`);
+        await db1.execute(sql`select 1`);
+      },
+      checkRedis: async () => (await redis.ping()) === "PONG",
       authService,
+      limiter: {
+        consume: async () => ({ allowed: true, retryAfterSeconds: 0 }),
+      },
       teamsService,
       activityService,
       shiftsService,
@@ -389,15 +397,16 @@ async function main(): Promise<void> {
       passwords,
       emailSender,
       resetTtlMinutes: 30,
+      trustProxyHops: 0,
       billingService,
       paymentProvider,
-      billingWebhookQueue: {
+      paymentsEnabled: true,
+      billingQueue: {
         async enqueueWebhook(job) {
           queuedWebhooks.push(job);
         },
-        async close() {},
+        async enqueueMaintenance() {},
       },
-      paymentRepository,
     });
 
     server = http.createServer(app);
