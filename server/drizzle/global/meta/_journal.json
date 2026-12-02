@@ -50,6 +50,13 @@
       "when": 1796034539438,
       "tag": "0006_push_settings",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1796223370006,
+      "tag": "0007_team_shards",
+      "breakpoints": true
     }
   ]
 }

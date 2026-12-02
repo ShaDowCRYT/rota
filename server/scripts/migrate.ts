@@ -16,31 +16,60 @@ dotenv.config({
 });
 
 const directUrl = process.env.DATABASE_URL_DIRECT?.trim();
+const shardBUrl = process.env.SHARD_B_URL?.trim();
+const shardBDirectUrl = process.env.SHARD_B_URL_DIRECT?.trim();
 
 if (!directUrl) {
   process.stderr.write("DATABASE_URL_DIRECT is required to run migrations.\n");
   process.exit(1);
 }
 
+if (Boolean(shardBUrl) !== Boolean(shardBDirectUrl)) {
+  process.stderr.write(
+    "SHARD_B_URL and SHARD_B_URL_DIRECT must be set together.\n",
+  );
+  process.exit(1);
+}
+
 async function main(): Promise<void> {
-  const pool = new Pool({ connectionString: directUrl });
+  const primaryPool = new Pool({ connectionString: directUrl });
+  let shardBPool: Pool | undefined;
 
   try {
-    const database = drizzle(pool);
+    const primary = drizzle(primaryPool);
 
-    await migrate(database, {
+    await migrate(primary, {
       migrationsFolder: path.resolve(currentDir, "../drizzle/global"),
       migrationsTable: "drizzle_migrations_global",
     });
 
-    await migrate(database, {
+    await migrate(primary, {
       migrationsFolder: path.resolve(currentDir, "../drizzle/shard"),
       migrationsTable: "drizzle_migrations_shard",
     });
 
-    process.stdout.write("Migrations completed.\n");
+    await primaryPool.query(
+      "insert into team_shards (team_id, shard) select id, 0 from teams on conflict (team_id) do nothing",
+    );
+
+    if (shardBDirectUrl !== undefined) {
+      shardBPool = new Pool({ connectionString: shardBDirectUrl });
+      await migrate(drizzle(shardBPool), {
+        migrationsFolder: path.resolve(currentDir, "../drizzle/shard"),
+        migrationsTable: "drizzle_migrations_shard",
+      });
+    }
+
+    process.stdout.write(
+      shardBDirectUrl === undefined
+        ? "Migrations completed for primary.\n"
+        : "Migrations completed for primary and shard B.\n",
+    );
   } finally {
-    await pool.end();
+    await primaryPool.end();
+    if (shardBPool !== undefined) {
+      await shardBPool.end();
+    }
   }
 }
 

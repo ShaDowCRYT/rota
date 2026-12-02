@@ -3,9 +3,9 @@ import { createRemoteJWKSet } from "jose";
 
 import { createApp } from "./app.js";
 import { env, paymentsEnabled } from "./config/env.js";
-import { createDb } from "./db/client.js";
-import { checkDatabase, closePool, getPool } from "./db/pool.js";
+import { checkDatabase, closePool, getShardDatabase } from "./db/pool.js";
 import { configureShards } from "./db/shard.js";
+import { createShardDirectory } from "./db/shardDirectory.js";
 import { runShardTransaction } from "./db/transaction.js";
 import { getErrorMessage } from "./lib/errors.js";
 import { logger } from "./lib/logger.js";
@@ -62,9 +62,24 @@ import { createPushQueueAdapter } from "./jobs/pushQueueAdapter.js";
 
 initSentry({ dsn: env.SENTRY_DSN, environment: env.NODE_ENV });
 
-const database = createDb(getPool());
+const database = getShardDatabase(0);
 const redis = getRedis(env.REDIS_URL);
-configureShards([database]);
+const shardCount = env.SHARD_B_URL === undefined ? 1 : 2;
+const shardDirectory = createShardDirectory({
+  db: database,
+  shardCount,
+  cache: {
+    get: (key) => redis.get(key),
+    set: (key, value, mode, seconds) => redis.set(key, value, mode, seconds),
+    del: (key) => redis.del(key),
+  },
+});
+configureShards({
+  shardCount,
+  getDatabase: getShardDatabase,
+  directory: shardDirectory,
+});
+logger.info("shards configured", { count: shardCount });
 
 const passwords = createPasswordService();
 const authService = createAuthService({
