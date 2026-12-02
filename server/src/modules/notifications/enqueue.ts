@@ -1,5 +1,6 @@
 import type { SqlExecutor } from "../../db/types.js";
 import type { NotificationQueue } from "../../jobs/pushQueueAdapter.js";
+import { type AppCache, getCache } from "../../lib/cache.js";
 import { logger } from "../../lib/logger.js";
 import type {
   ActivityEventInput,
@@ -37,7 +38,10 @@ export function createNotificationEnqueuer(
 export class NotificationCollector {
   private readonly pending: PendingNotification[] = [];
 
-  constructor(private readonly enqueuer: NotificationEnqueuer) {}
+  constructor(
+    private readonly enqueuer: NotificationEnqueuer,
+    private readonly cache?: AppCache,
+  ) {}
 
   async record(
     activity: ActivityService,
@@ -51,6 +55,11 @@ export class NotificationCollector {
   async flush(): Promise<void> {
     const pending = [...this.pending];
     this.pending.length = 0;
+    const cache = this.cache ?? getCache();
+    const teamIds = new Set(pending.map((item) => item.teamId));
+    for (const teamId of teamIds) {
+      await cache.invalidateFeed(teamId);
+    }
     for (const item of pending) {
       await this.enqueuer.enqueueNotification(item.eventId, item.teamId);
     }

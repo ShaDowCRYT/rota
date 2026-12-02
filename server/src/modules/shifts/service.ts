@@ -1,3 +1,4 @@
+import { type AppCache, getCache } from "../../lib/cache.js";
 import { HttpError } from "../../lib/errors.js";
 import type { ActivityService } from "../activity/types.js";
 import {
@@ -28,6 +29,7 @@ export interface ShiftsServiceDeps {
   teamsService: TeamsService;
   transactions: TransactionRunner;
   now: () => Date;
+  cache?: AppCache;
 }
 
 function overlapError(): HttpError {
@@ -64,6 +66,8 @@ function assertTimes(startsAt: Date, endsAt: Date, now: Date): void {
 }
 
 export function createShiftsService(deps: ShiftsServiceDeps): ShiftsService {
+  const resolveCache = (): AppCache => deps.cache ?? getCache();
+
   async function assertAssignee(teamId: string, assigneeId: string): Promise<void> {
     const membership = await deps.teamsService.getMembership(teamId, assigneeId);
     if (membership === undefined) {
@@ -105,6 +109,7 @@ export function createShiftsService(deps: ShiftsServiceDeps): ShiftsService {
         return created;
       });
       await collector.flush();
+      await resolveCache().invalidateShifts(teamId);
 
       return toView(shift);
     },
@@ -115,14 +120,25 @@ export function createShiftsService(deps: ShiftsServiceDeps): ShiftsService {
         throw new HttpError(400, "Invalid request");
       }
 
+      const assigneeId = filter.mine ? userId : filter.assigneeId;
+      const fromIso = filter.from.toISOString();
+      const toIso = filter.to.toISOString();
+      const cache = resolveCache();
+      const cached = await cache.getShifts(teamId, fromIso, toIso, assigneeId);
+      if (cached !== undefined) {
+        return cached;
+      }
+
       const shifts = await deps.repository.list({
         teamId,
         from: filter.from,
         to: filter.to,
-        assigneeId: filter.mine ? userId : filter.assigneeId,
+        assigneeId,
       });
 
-      return shifts.map(toView);
+      const views = shifts.map(toView);
+      await cache.setShifts(teamId, fromIso, toIso, assigneeId, views);
+      return views;
     },
 
     async update(teamId, userId, shiftId, input: ShiftUpdate) {
@@ -190,6 +206,7 @@ export function createShiftsService(deps: ShiftsServiceDeps): ShiftsService {
         return updated.shift;
       });
       await collector.flush();
+      await resolveCache().invalidateShifts(teamId);
 
       return toView(result);
     },
@@ -215,6 +232,7 @@ export function createShiftsService(deps: ShiftsServiceDeps): ShiftsService {
         });
       });
       await collector.flush();
+      await resolveCache().invalidateShifts(teamId);
 
       return removed;
     },
