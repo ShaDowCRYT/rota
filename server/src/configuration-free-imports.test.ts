@@ -5,6 +5,10 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 const settings = [
   "DATABASE_URL",
   "DATABASE_URL_DIRECT",
+  "SHARD_B_URL",
+  "SHARD_B_URL_DIRECT",
+  "DATABASE_READ_URL",
+  "CACHE_ENABLED",
   "REDIS_URL",
   "JWT_ACCESS_SECRET",
   "SENTRY_DSN",
@@ -42,6 +46,7 @@ const modules = [
   "middleware/writableTeam.ts",
   "db/client.ts",
   "db/shard.ts",
+  "db/shardDirectory.ts",
   "db/transaction.ts",
   "db/types.ts",
   "db/schema/global.ts",
