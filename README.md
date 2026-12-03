@@ -1,55 +1,91 @@
-# Rota
+﻿# Rota
 
-A shift scheduling app for small teams, with seat-based billing.
+A shift scheduling app for small teams with server-enforced roles, seat-based billing, and push notifications.
 
 [![CI](https://github.com/ShaDowCRYT/rota/actions/workflows/ci.yml/badge.svg)](https://github.com/ShaDowCRYT/rota/actions/workflows/ci.yml)
 
-**Status:** In development. Phase 1 (auth and teams) is complete. The server side of Phases 2 and 3 is complete, and the app screens for shifts, activity, and swaps are now built.
-
-Done so far: Express server with health checks, PostgreSQL and Redis connections, Sentry on the server, CI, an Expo app with design tokens, email and Google sign-in, refresh-token rotation and logout, teams with server-side roles and isolation, invites and password reset with deep links, a week schedule, shift create/edit/delete, an infinite activity feed, and swap request/cancel/approve/reject with an optimistic UI.
-
-Next: Phase 4 (settings, push jobs, and offline shifts). Still to do: Sentry on the app, an Android development build, and the demo links.
-
 ## Demo
 
-- GIF of the app (coming)
-- Android build download (coming)
-- Demo video (coming)
-- Live backend URL (coming)
+- GIF: <add link>
+- Android development build: <add link>
+- Demo video: <add link>
+- Live backend: https://rota-api-nmg8.onrender.com
 
 ## Tech stack
 
-Built so far:
-- Node.js LTS, Express, TypeScript (strict mode), Zod
-- PostgreSQL with pooled connections, using Drizzle ORM with the `pg` driver
-- Redis (Docker for local development)
-- Sentry (server), Vitest, ESLint (server), and GitHub Actions CI
-- React Native with Expo (SDK 58) and TanStack Query, with a design-token theme
+- App: React Native with Expo (Android EAS development build), TypeScript, TanStack Query, Zustand, FlashList, expo-secure-store, expo-notifications.
+- Server: Node.js LTS, Express, TypeScript (strict), Zod.
+- Data: PostgreSQL (pooled, global + sharded team data), Drizzle ORM with `pg`, Redis, BullMQ.
+- Payments: Flutterwave test mode behind a server-side adapter.
+- Quality: Vitest, ESLint, GitHub Actions CI, k6 load tests, Sentry.
 
-Planned:
-- Zustand for app-only state (installed, not used yet)
-- BullMQ for background jobs
-- Flutterwave in test mode for payments
-- k6 for load tests
-- EAS development build for push notifications and Google sign-in
+## How to run locally
 
-## How to run the server locally
+### Server
 
 1. Install Node.js (LTS) and Docker.
-2. Copy `.env.example` to `.env`.
-3. Start Redis with Docker: `docker compose up -d`.
-4. Set `REDIS_URL=redis://127.0.0.1:6379` in `.env`.
-5. Add a Neon `DATABASE_URL` to `.env`.
-   Optional: set `DB_POOL_MAX` (defaults to 10).
-6. From the repository root, run:
+2. Copy `.env.example` to `.env` (do not commit `.env`).
+3. Start Redis: `docker compose up -d`.
+4. Set required server env vars in `.env` (see `.env.example`), including PostgreSQL/Redis/JWT values.
+5. From repo root:
 
-   ```bash
-   cd server
-   npm ci
-   npm run dev
-   ```
+```bash
+cd server
+npm ci
+npm run dev
+```
 
-7. The server exposes `GET /health` and `GET /health/ready`.
+6. Health checks: `GET /health` and `GET /health/ready`.
+
+### App (Android dev build)
+
+1. Start the server first.
+2. From repo root:
+
+```bash
+cd app
+npm ci
+npx expo start --dev-client -c
+```
+
+3. Open the installed Android development build. Expo Go is not enough for native push/Google sign-in flows.
+
+## Environment variables exposed to the app (`EXPO_PUBLIC_`)
+
+Anything starting with `EXPO_PUBLIC_` is bundled into the app and visible to anyone who inspects the app. Never put secrets in `EXPO_PUBLIC_` variables.
+
+| Variable | Why it is safe |
+| --- | --- |
+| `EXPO_PUBLIC_API_URL` | Public base URL for the Rota API. It is not a secret; the server still authenticates and authorizes every request. |
+| `EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID` | Public Google OAuth web client identifier used to request an ID token. It identifies the OAuth client; it is not a password, private key, or access token. |
+
+## Production note: app store billing
+
+Rota is a B2B subscription sold on the web. In production, the app would sign users in and show account/billing status, but subscription purchase/management would happen on the web, not through Apple/Google in-app purchase. If Rota later sold digital subscriptions inside the iOS/Android app to consumers, Apple App Store and Google Play billing rules would require using their in-app purchase systems and related compliance flows; that would change checkout, receipt validation, entitlement updates, and accounting.
+
+## Free plan limits
+
+- Render free web service sleeps after inactivity; first request can take 30-60s to wake.
+- Free Render CPU/RAM is limited, so load tests should not be treated as production capacity.
+- Neon/Upstash/Flutterwave test setups used for development have their own free-tier limits and quotas.
+- Local/dev proof scripts may leave marked `proof-` teams when required by append-only ledger rules.
+
+## Documentation
+
+| Doc | Description |
+| --- | --- |
+| [`docs/Rota-PRD.md`](docs/Rota-PRD.md) | Product requirements, scope, IDs, and acceptance checks. |
+| [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) | System design, diagrams, pooling, routing, caching, sharding, queues, settings/payment flows. |
+| [`docs/STATE.md`](docs/STATE.md) | App data ownership: TanStack Query, Zustand, SecureStore, Async Storage. |
+| [`docs/SECURITY.md`](docs/SECURITY.md) | Eight PRD threats, mitigations, proof locations, and known limits. |
+| [`docs/SHARDING.md`](docs/SHARDING.md) | `team_id` shard key, directory routing, hot-team strategy, harder queries. |
+| [`docs/BILLING.md`](docs/BILLING.md) | Plans, proration, webhooks, ledger, lifecycle, reconciliation, proof scripts. |
+| [`docs/EVIDENCE.md`](docs/EVIDENCE.md) | Requirement-by-requirement status table with evidence and gaps. |
+| [`docs/perf/README.md`](docs/perf/README.md) | Saved proof files, dates, and commands. |
+| [`docs/decisions/`](docs/decisions/) | Decision records for locked/important implementation choices. |
+
+---
+
 
 ## Payments (Flutterwave test mode)
 
@@ -261,3 +297,4 @@ See the recorded decisions in [`docs/decisions/`](docs/decisions/).
 ## Key decisions
 
 See [`docs/decisions/`](docs/decisions/).
+

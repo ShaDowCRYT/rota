@@ -1,50 +1,139 @@
-# Rota Architecture
+﻿# Rota Architecture
 
-## Settings sync (SET-1, SET-3, SET-4, SET-5)
+## Overview
 
-`settings` is a global table keyed by `user_id`. The server is the single source of truth. The app reads settings on open and foreground return; there is no real-time settings channel.
+Rota is an Expo React Native app talking to a Node.js/Express API. The API uses PostgreSQL (global + team-sharded databases), Redis for cache/rate limits/locks/read-your-own-writes, and BullMQ for background jobs. Payments use Flutterwave test mode through a server-side adapter. Push notifications are sent through an Expo push adapter from background jobs.
 
-Each changed field also has a server-set timestamp in `field_updated_at`. The server sets `updated_at`. The latest server write wins.
+## System diagram
 
-Known weakness: an offline device can hold an older local change. If it sends that change after a newer one from another device, the older value can overwrite the newer one. Device clocks are not trusted; only server timestamps count. This is the documented trade-off required by SET-3.
+```mermaid
+flowchart LR
+  App[Expo Android app] -->|HTTPS API| API[Express API]
+  API -->|SQL read/write| PG0[(Global PostgreSQL / Shard 0)]
+  API -->|SQL team data by team_id| PG1[(Shard 1 PostgreSQL)]
+  API -->|cache, rate limits, locks, RYOW, BullMQ| Redis[(Redis)]
+  API -->|enqueue jobs| Queue[BullMQ queues]
+  Worker[BullMQ worker in API process when RUN_WORKER=true] -->|consume jobs| Queue
+  Worker -->|send push| Expo[Expo Push Service]
+  Worker -->|verify tx / create checkout| Flutterwave[Flutterwave test mode]
+  Flutterwave -->|webhook verif-hash| API
+  API -->|store event, enqueue| Queue
+  App -->|open checkout URL| Flutterwave
+```
 
-## Push notification pipeline (PUSH-1 to PUSH-6)
+## Main flows
 
-1. A shift, swap, or billing write happens inside a shard transaction.
-2. The service records an activity event and keeps its returned event ID in a `NotificationCollector`.
-3. After the transaction commits, the collector asks the BullMQ queue to enqueue `notify-<eventId>`. BullMQ custom IDs cannot contain `:`. A queue failure is logged and does not fail the original request.
-4. The `push-notifications` worker loads the event and recipients. Recipients come from the activity payload and team membership roles; the actor is excluded.
-5. The worker loads each recipient's settings. Muted notification groups send nothing. Non-urgent events during quiet hours are delayed until quiet hours end. `billing_access_restricted` is urgent and is not delayed.
-6. The Expo adapter sends Android push messages in batches of 100. Only `providers/push/expo.ts` knows the Expo response shape.
-7. `notification_log` stores one processed `(event_id, user_id)` pair, so retries and duplicate events do not send the same notification twice. This table is global because the event ID is only an opaque UUID from a shard table.
-8. A `receipts` job checks Expo receipts after 15 minutes. Receipt IDs are sent in batches of 1000. If Expo reports `DeviceNotRegistered`, the device row is deleted.
-9. Tokens are never logged and never included in error messages. Requests are rate-limited with Redis.
+### Login
 
-## Mobile app push, settings, and offline (PUSH-1, PUSH-4, SET-2, SET-4, OFF-1)
+1. App sends credentials to `POST /auth/login` or Google ID token to `POST /auth/google`.
+2. API validates input with Zod, checks Redis rate limits, verifies password/Google token, and loads user from global DB.
+3. API issues a short-lived access JWT and a rotated opaque refresh token hash stored in global DB.
+4. App stores access token in memory/session state and refresh token in expo-secure-store.
 
-- The app uses the Android development build, not Expo Go. `app/app.config.js` supplies `android.googleServicesFile` from the EAS `GOOGLE_SERVICES_JSON` file variable, with a local ignored fallback. The `expo-notifications` plugin sets `defaultChannel`.
-- On bootstrap, sign-in, or sign-up, the app creates the `default` Android channel, asks permission if needed, gets an Expo push token with the EAS project id, and registers the device. The push token and returned device id live in SecureStore. Logout removes the server device and local copies.
-- Foreground notifications are shown by the app handler. Taps and cold-start responses map `rota://team/<teamId>/schedule|swaps|members` and `rota://billing` to app routes; unknown links are ignored.
-- Settings are server-owned under `/me/settings`. The app reads them with TanStack Query, refetches on screen focus and app foreground, and patches optimistically with rollback on failure. The selected theme mirrors the server value in Zustand for immediate app-wide rendering.
-- The Schedule screen saves the latest fetched week to AsyncStorage only in `features/offline`. If the live request fails, it shows that saved copy with an “Offline view” label and the saved time; cached data is never presented as live. Tokens and credentials never go to AsyncStorage.
+### Shift change causing a push
 
-## Database pools and read/write routing
+1. Owner/manager creates/updates/deletes a shift via API.
+2. Route validates Zod + role + writable team; service writes shift on the team's shard inside a transaction and records an activity event.
+3. After commit, `NotificationCollector.flush()` enqueues a BullMQ notify job (and invalidates feed cache).
+4. Worker loads event, resolves recipients, checks settings/quiet hours/type toggles, sends Expo push, logs notification dedupe, and schedules receipt checks.
+5. Invalid Expo device tokens are deleted.
 
-- Each database role maintains a primary pool (`DATABASE_URL` / `SHARD_B_URL`) for writes and transactions, and a read pool (`DATABASE_READ_URL`, defaulting to the primary pool when unset) for eventual-consistency reads.
-- Pool sizes are bounded by `DB_POOL_MAX` (default `10`) per pool so PgBouncer / Neon connection limits are respected across instances.
-- Repository read functions accept an optional `{ consistency: "eventual" | "strong" }` option.
-- **Read-your-own-writes:** After a successful non-GET request (`status < 400`) by an authenticated user, the server sets `ryow:<userId>` in Redis with a 5-second TTL. Subsequent reads by that user within 5 seconds route to the primary pool; reads after the window use the read pool. If Redis is unavailable, reads safely fall back to the primary pool.
+### Payment and webhook
 
-## Caching (Redis cache-aside)
+```mermaid
+sequenceDiagram
+  participant App
+  participant API
+  participant FW as Flutterwave
+  participant DB as PostgreSQL
+  participant Q as BullMQ
+  participant W as Worker
 
-Implemented in `server/src/lib/cache.ts` with `v1:` key prefixes, explicit TTLs, and post-commit invalidation:
-- **Cached:**
-  - Team roster (`v1:roster:<teamId>`, TTL 60s) — invalidated after membership add, role change, or removal.
-  - Shift calendar (`v1:shifts:<teamId>:v<version>:<from>:<to>:<assignee>`, TTL 30s) — invalidated via per-team version bump after shift create, update, delete, or swap approval.
-  - Activity feed first page only (`v1:feed:<teamId>:limit:20` and `:50`, TTL 15s) — invalidated after commit by `NotificationCollector.flush()`. Cursor-paginated pages are **never** cached.
-- **Never cached:** `subscriptions`, `payment_status`, `credit_balances`, `idempotency_keys`, `webhook_events`, `tokens`, and `settings` (enforced by `assertCacheableDomain`).
-- **Failure mode and toggle:** Cache operations fail **open** (log a warning without cached values and fall through to the database). Setting `CACHE_ENABLED=false` bypasses all cache reads and writes.
+  App->>API: POST /teams/:teamId/billing/checkout (Idempotency-Key)
+  API->>DB: store payment + idempotency record
+  API->>FW: create hosted checkout (test mode)
+  API-->>App: checkoutUrl (app does not mark paid)
+  App->>FW: user pays in test mode
+  FW-->>API: POST /webhooks/flutterwave (verif-hash)
+  API->>API: verify hash, parse/store event, dedupe
+  API->>Q: enqueue webhook job
+  API-->>FW: 200 queued/duplicate/ignored
+  W->>Q: consume webhook job
+  W->>FW: verify transaction by id/reference
+  W->>DB: compare tx_ref/amount/currency; append ledger; update payment/subscription
+  App->>API: GET /teams/:teamId/billing
+  API-->>App: server state from DB (never cached)
+```
+
+## Pooling
+
+- PostgreSQL connections use `pg` pools through Drizzle. Pool size is controlled by `DB_POOL_MAX` (default 10) per pool.
+- Primary pools handle writes/transactions. A read pool uses `DATABASE_READ_URL` when configured; otherwise it aliases the primary.
+- Optional Shard B uses `SHARD_B_URL`/`SHARD_B_URL_DIRECT` with its own pool when configured.
+- Decision: `docs/decisions/0033-pool-sizing-for-read-and-shard-pools.md`.
+
+## Read/write routing
+
+- Repository read methods accept `{ consistency: "eventual" | "strong" }`.
+- Normal reads can use the read pool. Writes and strong reads use primary.
+- **Read-your-own-writes:** after a successful non-GET authenticated request (`status < 400`), the server sets `ryow:<userId>` in Redis with a 5-second TTL. Reads within that window route to primary; after it, reads can use the read pool.
+- If Redis is unavailable for RYOW checks, reads fail safe to primary.
+- Decisions: `docs/decisions/0035-read-your-own-writes-redis-ttl.md`.
+
+## Caching
+
+Redis cache-aside is implemented in `server/src/lib/cache.ts` with `v1:` key prefixes.
+
+**Cached:**
+- Team roster: `v1:roster:<teamId>`, TTL 60s. Invalidated after membership add, role change, or removal.
+- Shift calendar: `v1:shifts:<teamId>:v<version>:<from>:<to>:<assignee>`, TTL 30s. Invalidated by per-team version bump after shift create/update/delete or swap approval.
+- Activity feed first page only: `v1:feed:<teamId>:limit:20` and `:50`, TTL 15s. Invalidated after commit by `NotificationCollector.flush()`.
+
+**Not cached (never):**
+- `subscriptions`, `payment_status`, `credit_balances`, `idempotency_keys`, `webhook_events`, `tokens`, `settings`.
+- Cursor-paginated activity feed pages beyond the first page are never cached.
+- `assertCacheableDomain` rejects forbidden domains.
+
+**Behavior:** cache operations fail open (log warning, fall back to DB). `CACHE_ENABLED=false` disables cache reads/writes for before/after load tests. Rate limits remain fail closed.
+- Decisions: `docs/decisions/0036-redis-cache-aside-and-invalidation.md`, `docs/decisions/0037-fail-open-cache-vs-fail-closed-rate-limits.md`.
 
 ## Sharding
 
-Operational team tables are split across two PostgreSQL databases (`shard 0` and `shard 1` when `SHARD_B_URL` is set) using `team_id` and the `team_shards` directory table. See [`docs/SHARDING.md`](SHARDING.md) for details.
+- Team-scoped operational data is sharded by `team_id` across shard 0 and optional shard 1 when `SHARD_B_URL` is set.
+- Global DB holds users, refresh tokens, devices, settings, plans, invites, idempotency keys, notification log, `user_teams`, and `team_shards`.
+- `team_shards` is a directory table in the global DB. Lookups are cached in-process (5 min) and Redis (1 hour); missing rows default to shard 0.
+- New teams are assigned by `fnv1a32(teamId) mod SHARD_COUNT`.
+- Cross-shard operations use `forEachShard`.
+- No shard-group table has a foreign key to a global-group table.
+- Details: `docs/SHARDING.md`, decision `docs/decisions/0034-directory-based-sharding.md`.
+
+## Queues and jobs
+
+- BullMQ on Redis handles slow/unreliable work: push notifications, billing webhooks, billing maintenance/reconciliation, and receipt checks.
+- Jobs use retries with exponential backoff and retain failed jobs for inspection.
+- Webhook route verifies signature, stores event, enqueues job, and returns quickly; the worker does verification and DB writes.
+- Notification jobs are enqueued after DB commit. Push sending respects quiet hours and notification type toggles. Invalid Expo tokens are deleted.
+- Billing maintenance runs on a 15-minute scheduler and startup catch-up; stale pending renewals are reconciled through the same verified payment apply path.
+- Decisions: `docs/decisions/0029-billing-webhook-failure-and-proof-data.md`, `docs/decisions/0030-billing-lifecycle-and-reconciliation.md`, `docs/decisions/0031-push-job-id-format.md`.
+
+## Settings conflict handling and weakness
+
+- `settings` is global, keyed by `user_id`. Server is the source of truth.
+- Each changed field has a server-set timestamp in `field_updated_at`; server sets `updated_at`. Latest server write wins.
+- App refetches settings on open/focus/foreground; there is no real-time settings channel.
+- **Known weakness:** an offline device can hold an older local change and send it after a newer change from another device, overwriting newer data. Device clocks are not trusted; only server timestamps count. This is the documented SET-3 trade-off.
+
+## Payment flow
+
+- Owner starts checkout with idempotency key; server creates Flutterwave test checkout and returns URL/reference.
+- App opens checkout URL but never decides payment success. Billing return page only tells user payment is processing.
+- Flutterwave webhook hits server: verify `verif-hash`, store event, dedupe by event key, enqueue job, return fast.
+- Worker verifies transaction with Flutterwave API, checks `tx_ref`, integer cents, and currency. Mismatch/invalid state does not mark paid.
+- Ledger entries are append-only; subscription state is rebuildable from ledger. Duplicate/replayed events do not double-apply.
+- Details: `docs/BILLING.md`.
+
+## Observability and safety
+
+- Request logging includes request id, user id where available, route, response time, and result.
+- Sentry is configured on server and app dependencies exist; app runtime wiring may be partial depending on build phase.
+- No secrets in repo/app. `.env.example` has names only. `scripts/verify.mjs` checks for tracked env files/secret patterns.
