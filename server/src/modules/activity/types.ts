@@ -44,11 +44,6 @@ export interface ActivityRepository {
     limit: number,
     options?: ReadOptions,
   ): Promise<{ rows: ActivityRow[]; hasMore: boolean }>;
-  cursorTimeIsValid(
-    teamId: string,
-    text: string,
-    options?: ReadOptions,
-  ): Promise<boolean>;
 }
 
 export interface ActivityService {

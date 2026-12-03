@@ -15,9 +15,9 @@ dotenv.config({
   quiet: true,
 });
 
-const directUrl = process.env.DATABASE_URL_DIRECT?.trim();
-const shardBUrl = process.env.SHARD_B_URL?.trim();
-const shardBDirectUrl = process.env.SHARD_B_URL_DIRECT?.trim();
+const directUrl = process.env.DATABASE_URL_DIRECT?.trim() || undefined;
+const shardBUrl = process.env.SHARD_B_URL?.trim() || undefined;
+const shardBDirectUrl = process.env.SHARD_B_URL_DIRECT?.trim() || undefined;
 
 if (!directUrl) {
   process.stderr.write("DATABASE_URL_DIRECT is required to run migrations.\n");

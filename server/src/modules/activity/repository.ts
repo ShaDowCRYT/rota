@@ -1,6 +1,7 @@
 import { sql } from "drizzle-orm";
 
 import { getShardForRead } from "../../db/shard.js";
+import { recordDbQuery } from "../../lib/dbMetrics.js";
 import { toDate } from "../../lib/time.js";
 import type { SqlExecutor } from "../../db/types.js";
 import type { ActivityRepository, ActivityRow } from "./types.js";
@@ -72,6 +73,7 @@ export function createActivityRepository(): ActivityRepository {
           : sql`(created_at, id) < (${cursorTimeText}::timestamptz, ${cursorId}::uuid)`;
 
       const shard = await getShardForRead(teamId, options?.consistency);
+      recordDbQuery();
       const result = await shard.execute(sql`
         select
           id::text as id,
@@ -91,16 +93,6 @@ export function createActivityRepository(): ActivityRepository {
         rows: rows.slice(0, limit),
         hasMore: rows.length > limit,
       };
-    },
-
-    async cursorTimeIsValid(teamId, text, options) {
-      try {
-        const shard = await getShardForRead(teamId, options?.consistency);
-        await shard.execute(sql`select ${text}::timestamptz`);
-        return true;
-      } catch {
-        return false;
-      }
     },
   };
 }

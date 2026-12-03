@@ -1,7 +1,10 @@
 import { Router } from "express";
 
 import { HttpError } from "../../lib/errors.js";
-import { requireAuth } from "../../middleware/auth.js";
+import {
+  requireAccessToken,
+  requireAuthUser,
+} from "../../middleware/auth.js";
 import {
   activityFeedRateLimit,
   type RateLimiter,
@@ -22,9 +25,10 @@ export function createActivityRouter(
 
   router.get(
     "/teams/:teamId/activity",
-    requireAuth(authService),
-    requireTeamRole(teamsService),
+    requireAccessToken(authService),
     activityFeedRateLimit(limiter),
+    requireAuthUser(authService),
+    requireTeamRole(teamsService),
     async (req, res, next) => {
       const teamId = req.team?.id;
       const parsed = activityQuerySchema.safeParse(req.query);

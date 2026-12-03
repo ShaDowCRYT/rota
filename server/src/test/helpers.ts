@@ -253,9 +253,6 @@ interface FakeActivityRow extends ActivityRow {
   teamId: string;
 }
 
-const fakeTimestampPattern =
-  /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|[+-]\d{2}(?::?\d{2})?)$/;
-
 export class FakeActivityRepository implements ActivityRepository {
   readonly rows: FakeActivityRow[] = [];
   private sequence = 0;
@@ -320,10 +317,6 @@ export class FakeActivityRepository implements ActivityRepository {
       rows: rows.slice(0, limit),
       hasMore: rows.length > limit,
     };
-  }
-
-  async cursorTimeIsValid(_teamId: string, text: string): Promise<boolean> {
-    return fakeTimestampPattern.test(text);
   }
 }
 

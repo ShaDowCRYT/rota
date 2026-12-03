@@ -1,6 +1,10 @@
 import { type AppCache, getCache } from "../../lib/cache.js";
-import { HttpError } from "../../lib/errors.js";
-import type { ActivityRepository, ActivityService } from "./types.js";
+import { getPostgresErrorCode, HttpError } from "../../lib/errors.js";
+import type {
+  ActivityRepository,
+  ActivityRow,
+  ActivityService,
+} from "./types.js";
 
 const base64UrlPattern = /^[A-Za-z0-9_-]+$/;
 const timestampTextPattern =
@@ -10,6 +14,13 @@ const uuidPattern =
 
 function invalidCursor(): HttpError {
   return new HttpError(400, "Invalid cursor");
+}
+
+const invalidCursorDatabaseCodes = new Set(["22007", "22008", "22P02"]);
+
+function isInvalidCursorDatabaseError(error: unknown): boolean {
+  const code = getPostgresErrorCode(error);
+  return code !== undefined && invalidCursorDatabaseCodes.has(code);
 }
 
 function decodeCursor(cursor: string): { time: string; id: string } {
@@ -65,19 +76,22 @@ export function createActivityService(
         }
       }
 
-      if (
-        decoded !== undefined &&
-        !(await repository.cursorTimeIsValid(teamId, decoded.time))
-      ) {
-        throw invalidCursor();
+      let pageRows: { rows: ActivityRow[]; hasMore: boolean };
+      try {
+        pageRows = await repository.list(
+          teamId,
+          decoded?.time,
+          decoded?.id,
+          limit,
+        );
+      } catch (error) {
+        if (isInvalidCursorDatabaseError(error)) {
+          throw invalidCursor();
+        }
+        throw error;
       }
 
-      const { rows, hasMore } = await repository.list(
-        teamId,
-        decoded?.time,
-        decoded?.id,
-        limit,
-      );
+      const { rows, hasMore } = pageRows;
 
       const last = rows[rows.length - 1];
       const page = {

@@ -1,5 +1,6 @@
 import { eq } from "drizzle-orm";
 
+import { recordDbQuery } from "../lib/dbMetrics.js";
 import { getErrorMessage } from "../lib/errors.js";
 import { logger } from "../lib/logger.js";
 import type { Database } from "./client.js";
@@ -105,6 +106,7 @@ export function createShardDirectory(options: ShardDirectoryOptions): ShardDirec
   }
 
   async function readDatabase(teamId: string): Promise<number> {
+    recordDbQuery();
     const rows = await options.db
       .select({ shard: teamShards.shard })
       .from(teamShards)

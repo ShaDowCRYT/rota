@@ -1,4 +1,24 @@
 services:
+  loadtest-db:
+    image: postgres:17-alpine
+    container_name: rota-loadtest-db
+    profiles: ["loadtest"]
+    ports:
+      - "127.0.0.1:5433:5432"
+    environment:
+      POSTGRES_USER: rota_loadtest
+      # Throwaway password for local load tests only. Never use this database or password outside this compose file.
+      POSTGRES_PASSWORD: rota_local_loadtest_only
+      POSTGRES_DB: rota_loadtest
+    volumes:
+      - rota-loadtest-db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U rota_loadtest -d rota_loadtest"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+
   redis:
     image: redis:7-alpine
     container_name: rota-redis
@@ -11,3 +31,4 @@ services:
 
 volumes:
   rota-redis-data:
+  rota-loadtest-db-data:

@@ -3,6 +3,7 @@ import { and, eq, gt, isNull, or, sql } from "drizzle-orm";
 import type { Database } from "../../db/client.js";
 import { chooseRead } from "../../db/readRouting.js";
 import { refreshTokens, users } from "../../db/schema/global.js";
+import { recordDbQuery } from "../../lib/dbMetrics.js";
 import { isUniqueViolation } from "../../lib/errors.js";
 import {
   DuplicateEmailError,
@@ -43,6 +44,7 @@ export function createAuthRepository(
 
   return {
     async findByEmail(email) {
+      recordDbQuery();
       const rows = await reader()
         .select(columns)
         .from(users)
@@ -53,6 +55,7 @@ export function createAuthRepository(
     },
 
     async findById(id) {
+      recordDbQuery();
       const rows = await reader()
         .select(columns)
         .from(users)
@@ -63,6 +66,7 @@ export function createAuthRepository(
     },
 
     async findByGoogleSub(googleSub) {
+      recordDbQuery();
       const rows = await reader()
         .select(columns)
         .from(users)
@@ -170,6 +174,7 @@ export function createAuthRepository(
     },
 
     async findRefreshTokenByHash(tokenHash) {
+      recordDbQuery();
       const rows = await reader()
         .select(refreshTokenColumns)
         .from(refreshTokens)

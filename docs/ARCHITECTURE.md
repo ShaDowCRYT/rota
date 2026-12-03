@@ -97,6 +97,13 @@ Redis cache-aside is implemented in `server/src/lib/cache.ts` with `v1:` key pre
 **Behavior:** cache operations fail open (log warning, fall back to DB). `CACHE_ENABLED=false` disables cache reads/writes for before/after load tests. Rate limits remain fail closed.
 - Decisions: `docs/decisions/0036-redis-cache-aside-and-invalidation.md`, `docs/decisions/0037-fail-open-cache-vs-fail-closed-rate-limits.md`.
 
+## Rate limits
+
+- The activity feed allows 60 requests per 900s per user, keyed by `rl:activity:user:<userId>`.
+- The activity feed route verifies the access token, checks the rate limit, then loads the user and membership. A rejected `429` performs no database queries.
+- Login allows 10 requests per 900s per IP and 5 per 900s per email. When a trusted proxy sends `X-Forwarded-For`, set `TRUST_PROXY_HOPS` to the number of proxies in front of the server.
+- Load test details: `load-tests/REPORT.template.md`.
+
 ## Sharding
 
 - Team-scoped operational data is sharded by `team_id` across shard 0 and optional shard 1 when `SHARD_B_URL` is set.

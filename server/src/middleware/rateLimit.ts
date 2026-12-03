@@ -190,7 +190,8 @@ export function activityFeedRateLimit(limiter: RateLimiter): RequestHandler {
   return rateLimit(limiter, {
     limit: 60,
     windowSeconds: 900,
-    key: (req) => `rl:activity:user:${req.user?.id ?? "unknown"}`,
+    key: (req) =>
+      `rl:activity:user:${req.auth?.userId ?? req.user?.id ?? "unknown"}`,
   });
 }
 
