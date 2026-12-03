@@ -28,6 +28,44 @@ function createPool(connectionString: string): Pool {
   return created;
 }
 
+export interface PoolStats {
+  name: string;
+  totalCount: number;
+  idleCount: number;
+  waitingCount: number;
+}
+
+export function getPoolStats(): PoolStats[] {
+  const stats: PoolStats[] = [];
+
+  if (primaryPool !== undefined) {
+    stats.push({
+      name: "primary",
+      totalCount: primaryPool.totalCount,
+      idleCount: primaryPool.idleCount,
+      waitingCount: primaryPool.waitingCount,
+    });
+  }
+  if (readPool !== undefined) {
+    stats.push({
+      name: "read",
+      totalCount: readPool.totalCount,
+      idleCount: readPool.idleCount,
+      waitingCount: readPool.waitingCount,
+    });
+  }
+  for (const [shard, pool] of shardPools) {
+    stats.push({
+      name: `shard-${shard}`,
+      totalCount: pool.totalCount,
+      idleCount: pool.idleCount,
+      waitingCount: pool.waitingCount,
+    });
+  }
+
+  return stats;
+}
+
 export function getPool(): Pool {
   if (primaryPool !== undefined) {
     return primaryPool;

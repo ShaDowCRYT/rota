@@ -13,6 +13,7 @@ import {
   getShardForRead,
   shardIndexFor,
 } from "../../db/shard.js";
+import { recordDbQuery } from "../../lib/dbMetrics.js";
 import { isUniqueViolation } from "../../lib/errors.js";
 import {
   DuplicateTokenError,
@@ -182,6 +183,7 @@ export function createTeamsRepository(
 
     async findMembership(teamId, userId, options) {
       const shard = await getShardForRead(teamId, options?.consistency);
+      recordDbQuery();
       const rows = await shard
         .select({
           teamId: memberships.teamId,

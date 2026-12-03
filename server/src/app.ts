@@ -3,6 +3,11 @@ import { randomUUID } from "node:crypto";
 import express, { type Express } from "express";
 import type { JWTVerifyGetKey } from "jose";
 
+import {
+  createDbQueryMetrics,
+  dbQueryLoggingEnabled,
+  runWithDbQueryMetrics,
+} from "./lib/dbMetrics.js";
 import { getErrorMessage } from "./lib/errors.js";
 import { logger } from "./lib/logger.js";
 import type { RateLimiter } from "./middleware/rateLimit.js";
@@ -95,18 +100,20 @@ export function createApp(deps: AppDependencies): Express {
   app.use((req, res, next) => {
     const requestId = randomUUID();
     const startedAt = Date.now();
+    const dbMetrics = createDbQueryMetrics();
 
     res.on("finish", () => {
       logger.info("request completed", {
         requestId,
-        userId: req.user?.id ?? null,
+        userId: req.user?.id ?? req.auth?.userId ?? null,
         route: req.route?.path ?? req.path,
         durationMs: Date.now() - startedAt,
         status: res.statusCode,
+        ...(dbQueryLoggingEnabled() ? { dbQueries: dbMetrics.count } : {}),
       });
     });
 
-    next();
+    runWithDbQueryMetrics(dbMetrics, next);
   });
 
   const checkDatabaseReady = async (): Promise<boolean> => {

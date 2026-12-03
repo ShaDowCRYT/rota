@@ -6,6 +6,7 @@ import { env, paymentsEnabled } from "./config/env.js";
 import {
   checkDatabase,
   closePool,
+  getPoolStats,
   getReadDatabase,
   getShardDatabase,
   getShardReadDatabase,
@@ -113,6 +114,13 @@ configureShards({
   directory: shardDirectory,
 });
 logger.info("shards configured", { count: shardCount });
+
+if (process.env.LOG_POOL_STATS === "true") {
+  const poolStatsTimer = setInterval(() => {
+    logger.info("database pool stats", { pools: getPoolStats() });
+  }, 5000);
+  poolStatsTimer.unref();
+}
 
 const passwords = createPasswordService();
 const authService = createAuthService({
