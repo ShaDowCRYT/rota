@@ -118,6 +118,6 @@
         }
     },
     "setup_data": {
-        "token": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJyb3RhIiwiYXVkIjoicm90YS1hcHAiLCJzdWIiOiJmYjVlMTVkMi0xMzQwLTQzYTgtODUwNi1hODE5ODljNGE2ZDkiLCJpYXQiOjE3OTYyNTk4MjksImV4cCI6MTc5NjI2MDcyOX0.-qb0pHg7nwX19oMrNTMNNH5yHFhhPXdUQq7DQNF5YJo"
+        "redacted": true
     }
 }

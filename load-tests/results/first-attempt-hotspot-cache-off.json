@@ -111,7 +111,7 @@
         }
     },
     "setup_data": {
-        "token": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJyb3RhIiwiYXVkIjoicm90YS1hcHAiLCJzdWIiOiJmYjVlMTVkMi0xMzQwLTQzYTgtODUwNi1hODE5ODljNGE2ZDkiLCJpYXQiOjE3OTYyNTk2MTQsImV4cCI6MTc5NjI2MDUxNH0.nw9MGqRIFG_ulVxaoUFs8fo1Yhd7ZLun49zbBsfPtzw"
+        "redacted": true
     },
     "root_group": {
         "name": "",
