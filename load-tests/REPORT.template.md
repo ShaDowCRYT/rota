@@ -88,6 +88,82 @@ Server logs counted `dbQueries` per activity request after the fix:
 No `429` appeared in either run. The pool reached 10 open connections but never had a
 waiting request (`waitingCount=0`), so the previous queue timeout disappeared.
 
+## Analysis
+
+### 1. What did the first attempt fail on, and what was the real cause?
+
+The first attempt looked like a network failure: 99.91% of requests failed, average
+latency was 8.97s, and the maximum was 15.1s against Neon in Frankfurt over a mobile
+hotspot. That was the symptom, not the cause. The same code reproduced the failure
+locally with 20 VUs against local PostgreSQL: 1,419 of 1,480 responses were `429`, and
+`http_req_failed` was 95.87%. The hotspot and Neon cannot explain a failure that happens
+on localhost.
+
+The real cause was two application mistakes that amplified each other:
+
+- Every VU shared one login token. The feed allows 60 requests per 900s per user, so
+  every request after the first 60 was rejected with `429`.
+- The rate limiter ran after the auth-user and membership database lookups. A rejected
+  request still paid for 2 database queries.
+- With 200 VUs and `DB_POOL_MAX=10`, those useless queries exhausted the pool. Requests
+  then waited past `connectionTimeoutMillis` (10s) and failed. Cache could not help
+  because a rejected `429` never reached the feed service.
+
+So the system was not slow at reading the feed. It was spending the database pool on
+requests it had already decided to reject. The fix was ordering and identity, not
+infrastructure: verify the JWT first, rate-limit on the verified user ID before any
+database lookup, then load the user and role. Each VU also gets its own login.
+
+### 2. What did the cache change, and why only page 1?
+
+The cache cut latency roughly in half at every percentile: p50 37.3 -> 13.3ms,
+p95 73.0 -> 44.0ms, p99 132.9 -> 60.5ms. It removed the activity query from page-1
+responses, taking them from 3 database queries to 2. The auth-user and membership
+checks still run; only the feed list is served from Redis. Cursor pages stayed at 3
+queries because they deliberately bypass the cache.
+
+Only page 1 is cacheable because it is the same object for every user on a team: "the
+latest 20 (or 50) events." That gives one bounded key per team and limit. A cursor page
+is defined by an arbitrary position, and its `nextCursor` moves as new events are
+written. Caching every cursor would create unbounded keys and could serve a page that no
+longer matches its cursor. The first page is also invalidated after new activity commits
+and expires after 15s, which bounds staleness on the one page that is shared.
+
+### 3. Why are the throughput numbers equal?
+
+Because this is a closed-loop test, not a measure of maximum server capacity. k6 holds
+exactly 200 VUs, and each VU sleeps 1-3s between requests, so the request rate is set by
+latency plus think time, not by how fast the server can work. The measured iteration
+duration was about 2.0s on both runs, which caps steady-state throughput near
+`200 / 2.0s = 100 requests/s`. The full-run average is lower (68-69 requests/s) because
+it includes 10s ramp-up, 10s ramp-down, and the setup logins.
+
+Cutting a request from 42ms to 19ms changes a 2,000ms loop by about 1%, so throughput
+barely moves. The cache made each request cheaper and faster, but it did not add users
+or remove think time. The unexpected lesson: a cache can halve tail latency and still
+move throughput almost not at all when the test is closed-loop, because the test is
+measuring its own think time, not the server's ceiling.
+
+To show a throughput gain, the test needs to be open-loop (constant-arrival-rate) or use
+many more VUs / near-zero think time, so the server becomes the limit.
+
+### 4. What would you test next?
+
+- Open-model or higher-load run: constant-arrival-rate or 500+ VUs with low think time,
+  until p95 crosses 500ms or the pool reports waiting requests. That finds the real
+  ceiling and whether cache-on raises it.
+- Longer soak: 30+ minutes, to catch 15s feed expiry and invalidation under concurrent
+  writes, plus Redis memory and connection behaviour.
+- Cache correctness under writes: read the feed while new activity is written, and check
+  read-your-writes, invalidation, and the 5s primary-read window.
+- Cursor-heavy workload: the measured mix is about 20% cursor pages, which are uncached.
+  A deeper-page mix would expose the cost of the uncached path.
+- Failure modes: stop Redis mid-run (the cache should fail open to the database), and
+  test pool sizing and Redis latency, since those are the likely next bottlenecks.
+- Production-like environment: repeat on a paid instance (not the free 0.1 CPU plan) with
+  the real read replica and both shards. This run pointed primary, replica, and shard at
+  one local database.
+
 ## Environment and limits
 
 - Windows PC, local Node.js server on `127.0.0.1:3001`.
