@@ -174,7 +174,6 @@ describe("cache module", () => {
     const activityRepo = {
       append: vi.fn(async () => "ev-1"),
       list: vi.fn(async () => ({ rows: [], hasMore: false })),
-      cursorTimeIsValid: vi.fn(async () => true),
       findById: vi.fn(async () => undefined),
     } as unknown as ActivityRepository;
 

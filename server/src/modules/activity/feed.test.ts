@@ -3,6 +3,8 @@ import { randomUUID } from "node:crypto";
 import { describe, expect, it } from "vitest";
 
 import { fakeExecutor, setupScheduling } from "../../test/helpers.js";
+import { createActivityService } from "./service.js";
+import type { ActivityRepository } from "./types.js";
 
 function encodeCursor(time: string, id: string): string {
   return Buffer.from(JSON.stringify({ t: time, i: id })).toString("base64url");
@@ -146,5 +148,26 @@ describe("activity feed", () => {
         20,
       ),
     ).resolves.toMatchObject({ items: [], nextCursor: null });
+  });
+
+  it("turns an invalid database timestamp cast into a 400", async () => {
+    const repository: ActivityRepository = {
+      append: async () => randomUUID(),
+      findById: async () => undefined,
+      list: async () => {
+        throw Object.assign(new Error("invalid input syntax for type timestamp"), {
+          code: "22007",
+        });
+      },
+    };
+    const service = createActivityService(repository);
+
+    await expect(
+      service.list(
+        randomUUID(),
+        encodeCursor("2026-99-01 00:00:00Z", randomUUID()),
+        20,
+      ),
+    ).rejects.toMatchObject({ status: 400, message: "Invalid cursor" });
   });
 });

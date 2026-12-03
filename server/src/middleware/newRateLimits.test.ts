@@ -70,6 +70,8 @@ function setup() {
     repository,
     passwords,
     tokens,
+    authService,
+    teamsService,
     teamsRepository,
   };
 }
@@ -100,6 +102,12 @@ async function post(
         : { authorization: `Bearer ${accessToken}` }),
     },
     body: JSON.stringify(body),
+  });
+}
+
+async function get(baseUrl: string, path: string, accessToken: string) {
+  return fetch(`${baseUrl}${path}`, {
+    headers: { authorization: `Bearer ${accessToken}` },
   });
 }
 
@@ -292,6 +300,44 @@ describe("new Redis rate limits", () => {
 
     expect(response.status).toBe(503);
     expect(await response.json()).toEqual({ error: "Service unavailable" });
+  });
+
+  it("activity feed rate limit runs before auth user and membership lookups", async () => {
+    const env = setup();
+    const started = await startServer(env.app);
+    server = started.server;
+
+    const { userId, accessToken } = await addUser(env, "feed@example.com");
+    const team = await env.teamsRepository.createTeamWithOwner(
+      userId,
+      "Feed team",
+    );
+    const loadUser = vi.spyOn(env.authService, "loadUserById");
+    const getMembership = vi.spyOn(env.teamsService, "getMembership");
+
+    for (let index = 0; index < 60; index += 1) {
+      const response = await get(
+        started.baseUrl,
+        `/teams/${team.id}/activity`,
+        accessToken,
+      );
+      expect(response.status).toBe(200);
+    }
+
+    expect(loadUser).toHaveBeenCalledTimes(60);
+    expect(getMembership).toHaveBeenCalledTimes(60);
+
+    const blocked = await get(
+      started.baseUrl,
+      `/teams/${team.id}/activity`,
+      accessToken,
+    );
+
+    expect(blocked.status).toBe(429);
+    expect(blocked.headers.get("retry-after")).toBe("900");
+    expect(loadUser).toHaveBeenCalledTimes(60);
+    expect(getMembership).toHaveBeenCalledTimes(60);
+    expect(env.redis.expiryFor(`rl:activity:user:${userId}`)).toBe(900);
   });
 });
 
