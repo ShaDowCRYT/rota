@@ -1,6 +1,6 @@
 import { sql } from "drizzle-orm";
 
-import { getShardFor } from "../../db/shard.js";
+import { getShardForRead } from "../../db/shard.js";
 import { toDate } from "../../lib/time.js";
 import type { SqlExecutor } from "../../db/types.js";
 import type { ActivityRepository, ActivityRow } from "./types.js";
@@ -38,8 +38,9 @@ export function createActivityRepository(): ActivityRepository {
       return id;
     },
 
-    async findById(teamId, eventId) {
-      const result = await getShardFor(teamId).execute(sql`
+    async findById(teamId, eventId, options) {
+      const shard = await getShardForRead(teamId, options?.consistency);
+      const result = await shard.execute(sql`
         select
           id::text as id,
           type,
@@ -64,13 +65,14 @@ export function createActivityRepository(): ActivityRepository {
       };
     },
 
-    async list(teamId, cursorTimeText, cursorId, limit) {
+    async list(teamId, cursorTimeText, cursorId, limit, options) {
       const cursorCondition =
         cursorTimeText === undefined || cursorId === undefined
           ? sql`true`
           : sql`(created_at, id) < (${cursorTimeText}::timestamptz, ${cursorId}::uuid)`;
 
-      const result = await getShardFor(teamId).execute(sql`
+      const shard = await getShardForRead(teamId, options?.consistency);
+      const result = await shard.execute(sql`
         select
           id::text as id,
           type,
@@ -91,9 +93,10 @@ export function createActivityRepository(): ActivityRepository {
       };
     },
 
-    async cursorTimeIsValid(teamId, text) {
+    async cursorTimeIsValid(teamId, text, options) {
       try {
-        await getShardFor(teamId).execute(sql`select ${text}::timestamptz`);
+        const shard = await getShardForRead(teamId, options?.consistency);
+        await shard.execute(sql`select ${text}::timestamptz`);
         return true;
       } catch {
         return false;

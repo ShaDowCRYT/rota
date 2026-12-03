@@ -1,7 +1,7 @@
 # AGENTS.md: Rota
 
 This file tells you HOW to behave while building Rota. The PRD tells you WHAT to build.
-Every rule here is an order, not a suggestion.
+Every rule here is an order.
 
 ## 1. What this project is
 
@@ -9,7 +9,7 @@ Rota is a shift scheduling app for small teams (restaurants, clinics, retail). A
 
 - Building: Mobile Task A, PRD Draft v1.0. The PRD is the source of truth. It lives at `docs/Rota-PRD.md`.
 - If the PRD and this file disagree about what to build, stop and ask.
-- Current phase: **Phase 4 settings, push notifications, quiet hours (server first, then app). Billing lifecycle is done.**
+- Current phase: **Phase 6 backend standard (pooling, read/write routing, sharding simulation, caching, load test). Phases 0 to 5 are done.**
 - Platform: Android development build only.
 - The developer is a beginner. Before each step, explain it in simple English. Explain any new term in one line. Do one task at a time and wait for "ok" before the next.
 

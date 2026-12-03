@@ -1,3 +1,4 @@
+import { type AppCache, getCache } from "../../lib/cache.js";
 import { HttpError } from "../../lib/errors.js";
 import {
   generateOpaqueToken,
@@ -56,9 +57,11 @@ export interface TeamsServiceDeps {
   repository: TeamsRepository;
   authService: AuthService;
   inviteTtlDays: number;
+  cache?: AppCache;
 }
 
 export function createTeamsService(deps: TeamsServiceDeps): TeamsService {
+  const resolveCache = (): AppCache => deps.cache ?? getCache();
   return {
     async createTeam(userId, name) {
       const ownedTeamCount = await deps.repository.countOwnedTeams(userId);
@@ -87,6 +90,12 @@ export function createTeamsService(deps: TeamsServiceDeps): TeamsService {
     },
 
     async getMembers(teamId) {
+      const cache = resolveCache();
+      const cached = await cache.getRoster(teamId);
+      if (cached !== undefined) {
+        return cached;
+      }
+
       const memberships = await deps.repository.listMemberships(teamId);
       const users = await Promise.all(
         memberships.map((member) =>
@@ -94,7 +103,7 @@ export function createTeamsService(deps: TeamsServiceDeps): TeamsService {
         ),
       );
 
-      return memberships.flatMap((member, index) => {
+      const members = memberships.flatMap((member, index) => {
         const user = users[index];
         if (user === undefined) return [];
         return [{
@@ -103,6 +112,9 @@ export function createTeamsService(deps: TeamsServiceDeps): TeamsService {
           role: member.role,
         } satisfies MemberView];
       });
+
+      await cache.setRoster(teamId, members);
+      return members;
     },
 
     async changeRole(teamId, userId, role: InviteRole) {
@@ -114,6 +126,7 @@ export function createTeamsService(deps: TeamsServiceDeps): TeamsService {
         throw new HttpError(403, "Cannot change the owner");
       }
       await deps.repository.updateRole(teamId, userId, role);
+      await resolveCache().invalidateRoster(teamId);
     },
 
     async removeMember(teamId, userId) {
@@ -126,6 +139,7 @@ export function createTeamsService(deps: TeamsServiceDeps): TeamsService {
       }
       await deps.repository.removeMembership(teamId, userId);
       await deps.repository.removeUserTeam(userId, teamId);
+      await resolveCache().invalidateRoster(teamId);
     },
 
     async createInvite(teamId, invitedBy, email, role) {
@@ -228,6 +242,7 @@ export function createTeamsService(deps: TeamsServiceDeps): TeamsService {
           throw alreadyMemberError();
         }
         await deps.repository.addUserTeam(userId, consumed.teamId);
+        await resolveCache().invalidateRoster(consumed.teamId);
       } catch (error) {
         await deps.repository
           .removeMembership(consumed.teamId, userId)

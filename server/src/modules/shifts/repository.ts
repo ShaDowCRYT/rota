@@ -1,6 +1,6 @@
 import { sql } from "drizzle-orm";
 
-import { getShardFor } from "../../db/shard.js";
+import { getShardForRead } from "../../db/shard.js";
 import { toDate } from "../../lib/time.js";
 import type {
   NewShift,
@@ -90,8 +90,9 @@ export function createShiftsRepository(): ShiftsRepository {
       return toShiftRecord(row);
     },
 
-    async find(teamId, shiftId) {
-      const result = await getShardFor(teamId).execute(sql`
+    async find(teamId, shiftId, options) {
+      const shard = await getShardForRead(teamId, options?.consistency);
+      const result = await shard.execute(sql`
         select ${shiftColumns}
         from shifts
         where team_id = ${teamId}::uuid and id = ${shiftId}::uuid
@@ -102,13 +103,14 @@ export function createShiftsRepository(): ShiftsRepository {
       return row === undefined ? undefined : toShiftRecord(row);
     },
 
-    async list(filter: ShiftListFilter) {
+    async list(filter: ShiftListFilter, options) {
       const assigneeCondition =
         filter.assigneeId === undefined
           ? sql`true`
           : sql`assignee_id = ${filter.assigneeId}::uuid`;
 
-      const result = await getShardFor(filter.teamId).execute(sql`
+      const shard = await getShardForRead(filter.teamId, options?.consistency);
+      const result = await shard.execute(sql`
         select ${shiftColumns}
         from shifts
         where team_id = ${filter.teamId}::uuid

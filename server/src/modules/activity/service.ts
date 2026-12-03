@@ -1,3 +1,4 @@
+import { type AppCache, getCache } from "../../lib/cache.js";
 import { HttpError } from "../../lib/errors.js";
 import type { ActivityRepository, ActivityService } from "./types.js";
 
@@ -49,10 +50,20 @@ function encodeCursor(time: string, id: string): string {
 
 export function createActivityService(
   repository: ActivityRepository,
+  cache?: AppCache,
 ): ActivityService {
+  const resolveCache = (): AppCache => cache ?? getCache();
+
   return {
     async list(teamId, cursor, limit) {
       const decoded = cursor === undefined ? undefined : decodeCursor(cursor);
+
+      if (decoded === undefined) {
+        const cached = await resolveCache().getFeedFirstPage(teamId, limit);
+        if (cached !== undefined) {
+          return cached;
+        }
+      }
 
       if (
         decoded !== undefined &&
@@ -69,7 +80,7 @@ export function createActivityService(
       );
 
       const last = rows[rows.length - 1];
-      return {
+      const page = {
         items: rows.map((row) => ({
           id: row.id,
           type: row.type,
@@ -82,6 +93,12 @@ export function createActivityService(
             ? encodeCursor(last.createdAtText, last.id)
             : null,
       };
+
+      if (decoded === undefined) {
+        await resolveCache().setFeedFirstPage(teamId, limit, page);
+      }
+
+      return page;
     },
 
     async findById(teamId, eventId) {

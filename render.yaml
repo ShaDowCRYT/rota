@@ -16,6 +16,14 @@
         value: "2"
       - key: DATABASE_URL
         sync: false
+      - key: DATABASE_READ_URL
+        sync: false
+      - key: SHARD_B_URL
+        sync: false
+      - key: SHARD_B_URL_DIRECT
+        sync: false
+      - key: CACHE_ENABLED
+        value: "true"
       - key: REDIS_URL
         sync: false
       - key: JWT_ACCESS_SECRET

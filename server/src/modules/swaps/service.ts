@@ -1,4 +1,5 @@
 import type { TransactionRunner } from "../../db/types.js";
+import { type AppCache, getCache } from "../../lib/cache.js";
 import { HttpError, isUniqueViolation } from "../../lib/errors.js";
 import type { ActivityService } from "../activity/types.js";
 import {
@@ -15,6 +16,7 @@ export interface SwapsServiceDeps {
   teamsService: TeamsService;
   transactions: TransactionRunner;
   now: () => Date;
+  cache?: AppCache;
 }
 
 function toView(request: SwapRequestRecord): SwapRequestView {
@@ -200,6 +202,9 @@ export function createSwapsService(deps: SwapsServiceDeps): SwapsService {
         return result;
       });
       await collector.flush();
+      if (outcome.kind === "decided" && decision === "approved") {
+        await (deps.cache ?? getCache()).invalidateShifts(teamId);
+      }
 
       switch (outcome.kind) {
         case "decided":

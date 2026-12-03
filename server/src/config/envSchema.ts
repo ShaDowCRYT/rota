@@ -65,6 +65,46 @@ export const envSchema = z.object({
       )
       .optional(),
   ),
+  SHARD_B_URL: z.preprocess(
+    emptyToUndefined,
+    z
+      .string()
+      .trim()
+      .refine(
+        isPostgresUrl,
+        "SHARD_B_URL must be a valid postgres:// or postgresql:// URL",
+      )
+      .optional(),
+  ),
+  SHARD_B_URL_DIRECT: z.preprocess(
+    emptyToUndefined,
+    z
+      .string()
+      .trim()
+      .refine(
+        isPostgresUrl,
+        "SHARD_B_URL_DIRECT must be a valid postgres:// or postgresql:// URL",
+      )
+      .optional(),
+  ),
+  DATABASE_READ_URL: z.preprocess(
+    emptyToUndefined,
+    z
+      .string()
+      .trim()
+      .refine(
+        isPostgresUrl,
+        "DATABASE_READ_URL must be a valid postgres:// or postgresql:// URL",
+      )
+      .optional(),
+  ),
+  CACHE_ENABLED: z.preprocess(
+    emptyToUndefined,
+    z
+      .enum(["true", "false"])
+      .transform((value) => value === "true")
+      .default(true),
+  ),
   REDIS_URL: z.preprocess(
     (value) => (value === undefined ? "" : value),
     z

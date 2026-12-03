@@ -3,16 +3,17 @@ import { Pool } from "pg";
 import { env } from "../config/env.js";
 import { getErrorMessage } from "../lib/errors.js";
 import { logger } from "../lib/logger.js";
+import { createDb, type Database } from "./client.js";
 
-let pool: Pool | undefined;
+let primaryPool: Pool | undefined;
+let readPool: Pool | undefined;
+const shardPools = new Map<number, Pool>();
+const shardDatabases = new Map<number, Database>();
+let readDatabase: Database | undefined;
 
-export function getPool(): Pool {
-  if (pool !== undefined) {
-    return pool;
-  }
-
+function createPool(connectionString: string): Pool {
   const created = new Pool({
-    connectionString: env.DATABASE_URL,
+    connectionString,
     max: env.DB_POOL_MAX,
     idleTimeoutMillis: 30_000,
     connectionTimeoutMillis: 10_000,
@@ -24,20 +25,106 @@ export function getPool(): Pool {
     });
   });
 
-  pool = created;
   return created;
 }
 
-export async function closePool(): Promise<void> {
-  if (pool === undefined) {
-    return;
+export function getPool(): Pool {
+  if (primaryPool !== undefined) {
+    return primaryPool;
   }
 
-  const current = pool;
-  pool = undefined;
-  await current.end();
+  primaryPool = createPool(env.DATABASE_URL);
+  return primaryPool;
+}
+
+export function getReadPool(): Pool {
+  if (env.DATABASE_READ_URL === undefined) {
+    return getPool();
+  }
+  if (readPool !== undefined) {
+    return readPool;
+  }
+
+  readPool = createPool(env.DATABASE_READ_URL);
+  return readPool;
+}
+
+export function getReadDatabase(): Database {
+  if (env.DATABASE_READ_URL === undefined) {
+    return getShardDatabase(0);
+  }
+  if (readDatabase !== undefined) {
+    return readDatabase;
+  }
+
+  readDatabase = createDb(getReadPool());
+  return readDatabase;
+}
+
+export function getShardPool(shard: number): Pool {
+  if (shard === 0) {
+    return getPool();
+  }
+
+  const existing = shardPools.get(shard);
+  if (existing !== undefined) {
+    return existing;
+  }
+
+  if (shard !== 1 || env.SHARD_B_URL === undefined) {
+    throw new Error("shard database is not configured");
+  }
+
+  const created = createPool(env.SHARD_B_URL);
+  shardPools.set(shard, created);
+  return created;
+}
+
+export function getShardDatabase(shard: number): Database {
+  if (shard === 0) {
+    const existing = shardDatabases.get(0);
+    if (existing !== undefined) {
+      return existing;
+    }
+    const created = createDb(getPool());
+    shardDatabases.set(0, created);
+    return created;
+  }
+
+  const existing = shardDatabases.get(shard);
+  if (existing !== undefined) {
+    return existing;
+  }
+
+  const created = createDb(getShardPool(shard));
+  shardDatabases.set(shard, created);
+  return created;
+}
+
+export function getShardReadDatabase(shard: number): Database {
+  return shard === 0 ? getReadDatabase() : getShardDatabase(shard);
+}
+
+export async function closePool(): Promise<void> {
+  const pools = [
+    ...(primaryPool === undefined ? [] : [primaryPool]),
+    ...(readPool === undefined ? [] : [readPool]),
+    ...shardPools.values(),
+  ];
+  primaryPool = undefined;
+  readPool = undefined;
+  readDatabase = undefined;
+  shardPools.clear();
+  shardDatabases.clear();
+
+  await Promise.all(pools.map((current) => current.end()));
 }
 
 export async function checkDatabase(): Promise<void> {
-  await getPool().query("SELECT 1");
+  const pools = [
+    getPool(),
+    ...(env.DATABASE_READ_URL === undefined ? [] : [getReadPool()]),
+    ...shardPools.values(),
+  ];
+  await Promise.all(pools.map((current) => current.query("SELECT 1")));
 }

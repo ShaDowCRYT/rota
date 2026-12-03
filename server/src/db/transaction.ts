@@ -1,5 +1,7 @@
 import { getShardFor } from "./shard.js";
 import type { TransactionRunner } from "./types.js";
 
-export const runShardTransaction: TransactionRunner = (teamId, work) =>
-  getShardFor(teamId).transaction((tx) => work(tx));
+export const runShardTransaction: TransactionRunner = async (teamId, work) => {
+  const shard = await getShardFor(teamId);
+  return shard.transaction((tx) => work(tx));
+};

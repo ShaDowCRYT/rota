@@ -12,6 +12,10 @@ const npxCommand = process.platform === "win32" ? "npx.cmd" : "npx";
 const settingsKeys = [
   "DATABASE_URL",
   "DATABASE_URL_DIRECT",
+  "SHARD_B_URL",
+  "SHARD_B_URL_DIRECT",
+  "DATABASE_READ_URL",
+  "CACHE_ENABLED",
   "REDIS_URL",
   "JWT_ACCESS_SECRET",
   "SENTRY_DSN",

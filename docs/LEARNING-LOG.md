@@ -190,3 +190,11 @@ The system was improved to prevent overlapping shifts, duplicate requests, and c
 Some issues were discovered during phone testing, especially with team navigation and invite links, and were fixed.
 
 Overall, this phase taught me the importance of database security, handling simultaneous requests, proper state management, and testing on real devices rather than relying only on automated tests.
+
+## 2026-11-30: Phase 4, push notifications, settings, and offline shifts
+
+Phase 4 completed the mobile app's push notifications, synced settings, and offline shift viewing. Users can now receive notifications, open the correct screen by tapping them, manage notification preferences, and view saved shifts without an internet connection.
+
+Settings are saved to the server, notification preferences are respected, and offline data displays the last-updated time.
+
+All 12 verification checks passed, covering 40 server test files and 323 tests. All 16 PRD requirements were met, with none outstanding.

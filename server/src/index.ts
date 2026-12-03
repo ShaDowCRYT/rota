@@ -3,9 +3,19 @@ import { createRemoteJWKSet } from "jose";
 
 import { createApp } from "./app.js";
 import { env, paymentsEnabled } from "./config/env.js";
-import { createDb } from "./db/client.js";
-import { checkDatabase, closePool, getPool } from "./db/pool.js";
+import {
+  checkDatabase,
+  closePool,
+  getReadDatabase,
+  getShardDatabase,
+  getShardReadDatabase,
+} from "./db/pool.js";
+import {
+  configureReadYourWrites,
+  createRedisReadYourWrites,
+} from "./db/readYourWrites.js";
 import { configureShards } from "./db/shard.js";
+import { createShardDirectory } from "./db/shardDirectory.js";
 import { runShardTransaction } from "./db/transaction.js";
 import { getErrorMessage } from "./lib/errors.js";
 import { logger } from "./lib/logger.js";
@@ -57,18 +67,56 @@ import {
 import { createBillingWebhookWorker } from "./modules/billing/worker.js";
 import { createBillingMaintenanceProcessor } from "./modules/billing/maintenance.js";
 import { reenqueueUnprocessedWebhookEvents } from "./modules/billing/recovery.js";
+import { configureCache, createRedisCache } from "./lib/cache.js";
 import { createPushQueue, createPushWorker } from "./jobs/pushQueue.js";
 import { createPushQueueAdapter } from "./jobs/pushQueueAdapter.js";
 
 initSentry({ dsn: env.SENTRY_DSN, environment: env.NODE_ENV });
 
-const database = createDb(getPool());
+const database = getShardDatabase(0);
+const readDatabase = getReadDatabase();
 const redis = getRedis(env.REDIS_URL);
-configureShards([database]);
+configureCache(
+  createRedisCache({
+    enabled: env.CACHE_ENABLED,
+    store: {
+      get: (key) => redis.get(key),
+      set: (key, value, mode, seconds) => redis.set(key, value, mode, seconds),
+      del: (...keys) => redis.del(...keys),
+      incr: (key) => redis.incr(key),
+      expire: (key, seconds) => redis.expire(key, seconds),
+    },
+  }),
+);
+if (env.DATABASE_READ_URL !== undefined) {
+  configureReadYourWrites(
+    createRedisReadYourWrites({
+      get: (key) => redis.get(key),
+      set: (key, value, mode, seconds) => redis.set(key, value, mode, seconds),
+    }),
+  );
+}
+const shardCount = env.SHARD_B_URL === undefined ? 1 : 2;
+const shardDirectory = createShardDirectory({
+  db: database,
+  shardCount,
+  cache: {
+    get: (key) => redis.get(key),
+    set: (key, value, mode, seconds) => redis.set(key, value, mode, seconds),
+    del: (key) => redis.del(key),
+  },
+});
+configureShards({
+  shardCount,
+  getDatabase: (shard, mode) =>
+    mode === "read" ? getShardReadDatabase(shard) : getShardDatabase(shard),
+  directory: shardDirectory,
+});
+logger.info("shards configured", { count: shardCount });
 
 const passwords = createPasswordService();
 const authService = createAuthService({
-  repository: createAuthRepository(database),
+  repository: createAuthRepository(database, readDatabase),
   passwords,
   tokens: createTokenIssuer({
     secret: env.JWT_ACCESS_SECRET,
@@ -78,7 +126,7 @@ const authService = createAuthService({
 });
 
 const teamsService = createTeamsService({
-  repository: createTeamsRepository(database),
+  repository: createTeamsRepository(database, readDatabase),
   authService,
   inviteTtlDays: env.INVITE_TTL_DAYS,
 });
@@ -103,18 +151,18 @@ const emailSender = createDevEmailSender(env.NODE_ENV);
 
 const activityService = createActivityService(createActivityRepository());
 const deviceService = createDeviceService({
-  repository: createDeviceRepository(database),
+  repository: createDeviceRepository(database, readDatabase),
   now: () => new Date(),
 });
 const settingsService = createSettingsService({
-  repository: createSettingsRepository(database),
+  repository: createSettingsRepository(database, readDatabase),
   now: () => new Date(),
 });
 const pushRuntime = env.REDIS_URL ? createPushQueue({ redisUrl: env.REDIS_URL }) : undefined;
 const pushQueue = pushRuntime ? createPushQueueAdapter(pushRuntime) : undefined;
 const notificationEnqueuer = createNotificationEnqueuer(pushQueue);
 const billingService = createBillingService({
-  repository: createBillingRepository(database),
+  repository: createBillingRepository(database, readDatabase),
   paymentRepository: createPaymentRepository(),
   idempotencyRepository: createIdempotencyRepository(),
   globalDb: database,
@@ -170,7 +218,7 @@ const app = createApp({
   swapsService,
   deviceService,
   settingsService,
-  resetRepository: createPasswordResetRepository(database),
+  resetRepository: createPasswordResetRepository(database, readDatabase),
   passwords,
   emailSender,
   resetTtlMinutes: env.RESET_TOKEN_TTL_MINUTES,
@@ -244,7 +292,7 @@ if (env.RUN_WORKER && env.REDIS_URL && pushQueue !== undefined) {
       teams: teamsService,
       settings: settingsService,
       devices: deviceService,
-      notificationLog: createNotificationLogRepository(database),
+      notificationLog: createNotificationLogRepository(database, readDatabase),
       queue: pushQueue,
       push: createExpoPushProvider(),
       now: () => new Date(),

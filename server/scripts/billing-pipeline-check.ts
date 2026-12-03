@@ -147,7 +147,7 @@ async function main(): Promise<void> {
     const ownerId = proofId(`user:${label}`);
     const email = proofEmail(label);
     const teamName = `proof-${runTag}-${label}`;
-    const shard = getShardFor(teamId);
+    const shard = await getShardFor(teamId);
 
     await db.insert(users).values({ id: ownerId, email, passwordHash: "x" });
     await db.insert(userTeams).values({ userId: ownerId, teamId });
@@ -176,7 +176,7 @@ async function main(): Promise<void> {
   );
   log("checkout_race_200", raceResults.filter((status) => status === 200).length);
 
-  const mainShard = getShardFor(mainTeam.teamId);
+  const mainShard = await getShardFor(mainTeam.teamId);
   const paymentRows = await mainShard
     .select()
     .from(payments)
@@ -201,7 +201,7 @@ async function main(): Promise<void> {
     amountMajor: string,
     currency = "USD",
   ): Promise<void> {
-    const shard = getShardFor(teamId);
+    const shard = await getShardFor(teamId);
     await shard.insert(webhookEvents).values({
       eventKey,
       teamId,
@@ -233,7 +233,7 @@ async function main(): Promise<void> {
     const txRef = `rota.${teamId}.${paymentId}`;
     const providerTxId = proofId(`provider:${label}`);
     const eventKey = eventKeyFor(providerTxId);
-    const shard = getShardFor(teamId);
+    const shard = await getShardFor(teamId);
 
     await shard.insert(payments).values({
       id: paymentId,
@@ -308,7 +308,7 @@ async function main(): Promise<void> {
   log("bad_hash_stored", provider.verifyWebhookAuth({ "verif-hash": `bad-${runTag}` }) ? 1 : 0);
 
   const mismatchTeam = await createProofTeam("amountcheck");
-  const mismatchShard = getShardFor(mismatchTeam.teamId);
+  const mismatchShard = await getShardFor(mismatchTeam.teamId);
   const mismatchPayment = await insertChangePayment(
     mismatchTeam.teamId,
     mismatchTeam.ownerId,

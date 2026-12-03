@@ -1,3 +1,5 @@
+import type { ReadOptions } from "../../db/readRouting.js";
+
 export type Role = "owner" | "manager" | "staff";
 export type InviteRole = Exclude<Role, "owner">;
 
@@ -75,19 +77,20 @@ export class DuplicateTokenError extends Error {
 
 export interface TeamsRepository {
   createTeamWithOwner(userId: string, name: string): Promise<TeamRecord>;
-  listTeamsForUser(userId: string): Promise<TeamSummary[]>;
-  countOwnedTeams(userId: string): Promise<number>;
-  findTeam(teamId: string): Promise<TeamRecord | undefined>;
+  listTeamsForUser(userId: string, options?: ReadOptions): Promise<TeamSummary[]>;
+  countOwnedTeams(userId: string, options?: ReadOptions): Promise<number>;
+  findTeam(teamId: string, options?: ReadOptions): Promise<TeamRecord | undefined>;
   findMembership(
     teamId: string,
     userId: string,
+    options?: ReadOptions,
   ): Promise<MembershipRecord | undefined>;
   createMembership(
     teamId: string,
     userId: string,
     role: Role,
   ): Promise<boolean>;
-  listMemberships(teamId: string): Promise<MemberRecord[]>;
+  listMemberships(teamId: string, options?: ReadOptions): Promise<MemberRecord[]>;
   updateRole(teamId: string, userId: string, role: InviteRole): Promise<void>;
   removeMembership(teamId: string, userId: string): Promise<void>;
   addUserTeam(userId: string, teamId: string): Promise<void>;

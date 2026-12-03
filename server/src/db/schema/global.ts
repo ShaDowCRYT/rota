@@ -62,6 +62,21 @@ export const refreshTokens = pgTable(
   ],
 );
 
+// Global group: team_shards is the routing directory. team_id is only an ID because teams live in shard databases.
+export const teamShards = pgTable(
+  "team_shards",
+  {
+    teamId: uuid("team_id").primaryKey(),
+    shard: smallint("shard").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    check("team_shards_shard_check", sql`${table.shard} >= 0`),
+  ],
+);
+
 // Global group: this lookup connects users to teams, but team_id is only an ID because teams live in shard databases.
 export const userTeams = pgTable(
   "user_teams",

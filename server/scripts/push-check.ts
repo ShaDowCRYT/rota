@@ -262,7 +262,7 @@ async function main(): Promise<void> {
     const ownerId = proofId(`owner:${label}`);
     const staffId = proofId(`staff:${label}`);
     const teamName = `proof-push-${label}`;
-    const shard = getShardFor(teamId);
+    const shard = await getShardFor(teamId);
 
     await db.insert(users).values([
       { id: ownerId, email: `${runTag}.owner-${index}@pushproof.invalid`, passwordHash: "x" },

@@ -2,7 +2,7 @@ import { and, desc, eq, inArray, isNull, lte, sql } from "drizzle-orm";
 
 import type { Database } from "../../db/client.js";
 import { payments, webhookEvents } from "../../db/schema/shard.js";
-import { getAllShards, getShardFor } from "../../db/shard.js";
+import { forEachShard, getShardFor } from "../../db/shard.js";
 import type { SqlExecutor } from "../../db/types.js";
 import { isUniqueViolation } from "../../lib/errors.js";
 
@@ -171,7 +171,7 @@ export function createPaymentRepository() {
     },
 
     async setCheckoutUrl(teamId: string, paymentId: string, checkoutUrl: string): Promise<boolean> {
-      const shard = getShardFor(teamId);
+      const shard = await getShardFor(teamId);
       const rows = await shard
         .update(payments)
         .set({ checkoutUrl, updatedAt: sql`now()` })
@@ -189,7 +189,7 @@ export function createPaymentRepository() {
     },
 
     async getPaymentById(teamId: string, paymentId: string): Promise<PaymentRow | undefined> {
-      const shard = getShardFor(teamId);
+      const shard = await getShardFor(teamId);
       const rows = await shard
         .select()
         .from(payments)
@@ -200,7 +200,7 @@ export function createPaymentRepository() {
     },
 
     async getLatestRenewalPayment(teamId: string): Promise<PaymentRow | undefined> {
-      const shard = getShardFor(teamId);
+      const shard = await getShardFor(teamId);
       const rows = await shard
         .select()
         .from(payments)
@@ -213,7 +213,10 @@ export function createPaymentRepository() {
 
     async listPendingRenewals(before: Date, limit: number): Promise<PaymentRow[]> {
       const rows: PaymentRow[] = [];
-      for (const shard of getAllShards()) {
+      await forEachShard(async (shard) => {
+        if (rows.length >= limit) {
+          return;
+        }
         const found = await shard
           .select()
           .from(payments)
@@ -227,14 +230,16 @@ export function createPaymentRepository() {
           .orderBy(payments.updatedAt)
           .limit(limit);
         rows.push(...found.map(toPayment));
-        if (rows.length >= limit) break;
-      }
+      });
       return rows.slice(0, limit);
     },
 
     async listRenewalsNeedingCheckout(before: Date, limit: number): Promise<PaymentRow[]> {
       const rows: PaymentRow[] = [];
-      for (const shard of getAllShards()) {
+      await forEachShard(async (shard) => {
+        if (rows.length >= limit) {
+          return;
+        }
         const found = await shard
           .select()
           .from(payments)
@@ -249,13 +254,12 @@ export function createPaymentRepository() {
           .orderBy(payments.updatedAt)
           .limit(limit);
         rows.push(...found.map(toPayment));
-        if (rows.length >= limit) break;
-      }
+      });
       return rows.slice(0, limit);
     },
 
     async getLatestPayment(teamId: string): Promise<PaymentRow | undefined> {
-      const shard = getShardFor(teamId);
+      const shard = await getShardFor(teamId);
       const rows = await shard
         .select()
         .from(payments)
@@ -280,7 +284,7 @@ export type PaymentRepository = ReturnType<typeof createPaymentRepository>;
 export function createWebhookRepository() {
   return {
     async insertEvent(row: Omit<WebhookEventRow, "receivedAt" | "processedAt" | "attempts"> & { attempts?: number }): Promise<"inserted" | "duplicate"> {
-      const shard = getShardFor(row.teamId);
+      const shard = await getShardFor(row.teamId);
       try {
         await shard.insert(webhookEvents).values({
           eventKey: row.eventKey,

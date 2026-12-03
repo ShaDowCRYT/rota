@@ -1,6 +1,7 @@
 import { and, eq, gt, isNotNull, isNull, sql } from "drizzle-orm";
 
 import type { Database } from "../../db/client.js";
+import { chooseRead } from "../../db/readRouting.js";
 import { passwordResetTokens } from "../../db/schema/global.js";
 import { isUniqueViolation } from "../../lib/errors.js";
 import {
@@ -19,6 +20,7 @@ const columns = {
 
 export function createPasswordResetRepository(
   db: Database,
+  readDb: Database = db,
 ): PasswordResetRepository {
   return {
     async invalidateUnusedForUser(userId) {
@@ -54,7 +56,7 @@ export function createPasswordResetRepository(
     },
 
     async findByHash(tokenHash) {
-      const rows = await db
+      const rows = await chooseRead(readDb, db)
         .select(columns)
         .from(passwordResetTokens)
         .where(eq(passwordResetTokens.tokenHash, tokenHash))

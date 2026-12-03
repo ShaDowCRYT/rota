@@ -94,7 +94,10 @@ export function createBillingWebhookRouter(deps: BillingWebhookDeps): Router {
 
       if (insertResult === "duplicate") {
         try {
-          const existing = await getWebhookEventOnShard(getShardFor(parsedRef.teamId), eventKey);
+          const existing = await getWebhookEventOnShard(
+            await getShardFor(parsedRef.teamId),
+            eventKey,
+          );
           if (existing?.processedAt) {
             res.status(200).json({ status: "duplicate" });
             return;
