@@ -7,7 +7,7 @@ A shift scheduling app for small teams with server-enforced roles, seat-based bi
 ## Demo
 
 - GIF: <add link>
-- Android development build: <add link>
+- Android build (preview): https://expo.dev/accounts/shadoweeee/projects/rota/builds/cdd62653-be9b-44c2-b194-7169067125d7
 - Demo video: <add link>
 - Live backend: https://rota-api-nmg8.onrender.com
 
@@ -210,7 +210,9 @@ npx expo start --dev-client -c
 
 Open the app from that development build. If `EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID` is missing, the "Continue with Google" button is hidden and email login still works.
 
-For Google Cloud, add your Google account as a **test user** on the OAuth consent screen. Use the Web client ID as `EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID`; the Android OAuth client must match the package `com.shadowcryt.rota` and the SHA-1 of the build you are testing. A mismatched SHA-1 usually shows as a Google error or a silent cancellation.
+Google sign-in only works for Google accounts added as test users on the OAuth consent screen while the project is in Testing mode. Email and password works for everyone.
+
+For Google Cloud, use the Web client ID as `EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID`; the Android OAuth client must match the package `com.shadowcryt.rota` and the SHA-1 of the build you are testing. A mismatched SHA-1 usually shows as a Google error or a silent cancellation.
 
 The app sends the Google ID token only to `POST /auth/google` on the Rota server. It is never written to SecureStore, logged, or shown on screen. Rota stores only its own access token in memory and its refresh token in SecureStore.
 

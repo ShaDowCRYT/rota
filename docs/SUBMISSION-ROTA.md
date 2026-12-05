@@ -6,9 +6,9 @@ This section is ready to paste into the final repo's `SUBMISSION.md`.
 
 | Item | Link |
 | --- | --- |
-| Repo | https://github.com/ShaDowCRYT/rota |
-| Android development build | `<add link>` |
-| Backend (live) | https://rota-api-nmg8.onrender.com |
+| GitHub repository | `https://github.com/ShaDowCRYT/rota` |
+| Android build (preview) | `https://expo.dev/accounts/shadoweeee/projects/rota/builds/cdd62653-be9b-44c2-b194-7169067125d7` |
+| Live backend | `https://rota-api-nmg8.onrender.com` |
 | Demo video | `<add link>` |
 | LinkedIn post | `<add link>` |
 
