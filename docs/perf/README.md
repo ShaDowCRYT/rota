@@ -11,7 +11,8 @@ This folder holds saved proof outputs that are checked into the repo. Raw k6 res
 | `db-row-counts-2026-12-04.txt` | 2026-12-04 | Neon SQL Editor: count queries for `devices`, `shifts`, `activity_events`, `ledger_entries` | Row counts read from the database on 2026-12-04. This was a database console, not a terminal command. |
 | `server-tests-2026-12-04.txt` | 2026-12-04 | `cd server; npm test` (Vitest) | 44 test files passed, 343 tests passed. |
 | `app-tests-2026-12-04.txt` | 2026-12-04 | `cd app; npm test` (Vitest) | 29 test files passed, 150 tests passed. |
-| `README.md` | 2026-12-04 | n/a (index) | This index of saved proof files. |
+| `shard-proof-2026-12-05.txt` | 2026-12-05 | `cd server; npx tsx scripts/shard-check.ts --full` | Two-shard proof. `shard_check_summary` shows `step1` through `step8` all `PASS`, and the final line is `shard_check_result: PASS`. The step-7 `Team not found (404)` is the expected cross-shard result. |
+| `README.md` | 2026-12-05 | n/a (index) | This index of saved proof files. |
 
 ## Proof scripts
 
@@ -22,7 +23,7 @@ These scripts produce real-database/real-Redis evidence when run locally. The ta
 | `server/scripts/billing-pipeline-check.ts` | `cd server; npx tsx scripts/billing-pipeline-check.ts --quick` or `--full` | Billing pipeline, webhook/idempotency behavior, amount mismatch produces no ledger rows, rebuild matches live state. | Yes: `billing-pipeline-proof-2026-11-27.txt` (`--full`). |
 | `server/scripts/lifecycle-check.ts` | `cd server; npx tsx scripts/lifecycle-check.ts --quick` or `--full` | Renewal, notices, restriction, reconciliation with fake provider and real Postgres/Redis. | No. This is the BILL-8 gap. |
 | `server/scripts/push-check.ts` | `cd server; npx tsx scripts/push-check.ts --quick` or `--full` | Push quiet-hours, mute, dedupe, invalid-token handling with fake Expo provider. | No. This is the PUSH-5 gap. |
-| `server/scripts/shard-check.ts` | `cd server; npx tsx scripts/shard-check.ts --quick` or `--full` | Two-shard routing/isolation when `SHARD_B_URL` is set. | No. `shard-proof-2026-12-03.txt` is not present in the repo. |
+| `server/scripts/shard-check.ts` | `cd server; npx tsx scripts/shard-check.ts --quick` or `--full` | Two-shard routing/isolation when `SHARD_B_URL` is set. | Yes: `shard-proof-2026-12-05.txt` (`--full`). |
 | `server/scripts/seed-activity.ts` | `cd server; npx tsx scripts/seed-activity.ts --team <team-uuid>` | Seeds 10,000+ activity records for feed/pagination/load evidence. | Covered by the count in `feed-explain.md` (10,000) and `db-row-counts-2026-12-04.txt` (70,142). |
 
 ## Load test

@@ -32,3 +32,14 @@ Because routing uses the `team_shards` directory rather than computing `fnv1a32`
 2. **Anything across teams:** Cross-team queries cannot run as a single SQL `JOIN`. They must fan out with `forEachShard` and merge results in application code.
 3. **Billing maintenance across shards:** Renewal checks, grace-period notices, restriction transitions, and stale-payment reconciliation scan every configured shard via `forEachShard`, then run per-team transactions on the team's own shard.
 4. **Reporting / analytics:** Global counts or revenue summaries across all teams require aggregating per shard (or exporting to an analytics store) rather than a single `SELECT`.
+
+## Two-shard proof
+
+`docs/perf/shard-proof-2026-12-05.txt` is the saved two-shard run. It was produced on 2026-12-05 with:
+
+```powershell
+cd server
+npx tsx scripts/shard-check.ts --full
+```
+
+Every step shows PASS (`shard_check_summary` has `step1` through `step8` all `PASS`, and the final line is `shard_check_result: PASS`). The proof includes cross-shard isolation (`step2_3`: each shard's `otherCounts` are all `0`) and a cross-shard request returning `step7_cross_shard_isolation: {"ownStatus":200,"crossShardStatus":404}`. The step-7 `Team not found (404)` error is the expected result, not a failure.
