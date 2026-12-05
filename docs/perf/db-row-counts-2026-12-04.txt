@@ -1,0 +1,14 @@
+Evidence from Neon SQL Editor taken on 2026-12-04
+[{
+  "what": "devices",
+  "rows": 1
+}, {
+  "what": "shifts",
+  "rows": 69
+}, {
+  "what": "activity_events",
+  "rows": 70142
+}, {
+  "what": "ledger_entries",
+  "rows": 28
+}]
